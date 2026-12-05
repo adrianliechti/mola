@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/adrianliechti/mola/internal/hostfs"
 	"github.com/adrianliechti/roomette"
+	"github.com/adrianliechti/roomette/vsock"
 )
 
 //go:embed guest-init.sh
@@ -30,10 +32,23 @@ var launchScript []byte
 //go:embed guest-ports.sh
 var portsScript []byte
 
-//go:embed guest-relay.pl
-var relayScript []byte
+// The host and the guest talk over AF_VSOCK streams. The guest scripts use
+// the same port numbers.
+const (
+	// The guest serves these.
+	guestSessionPort = 1024 // one stream per session
+	guestForwardPort = 1025 // one stream per connection to a guest TCP port
 
-const guestControlPort = 10000
+	// The host serves these.
+	hostReadyPort = 2000 // open from the guest's start to its shutdown
+	hostPortsPort = 2001 // the guest's listening TCP ports
+	hostOpenPort  = 2002 // xdg-open requests
+)
+
+// The guest's kernel trusts a file's attributes for this long before it asks
+// the host again, and keeps file data until the modification time or size
+// changes.
+const shareTimeout = time.Second
 
 type guestSettings struct {
 	Home          string
@@ -68,19 +83,24 @@ func (g guestSettings) identity() [sha256.Size]byte {
 type guest struct {
 	ctx     context.Context
 	cancel  context.CancelCauseFunc
-	ready   chan struct{}
-	done    chan struct{}
-	launch  chan uint16
-	network *roomette.Network
-	err     error
+	sockets *vsock.Device
+	// ready closes when the guest's services listen.
+	ready chan struct{}
+	// stop closes to shut the guest down.
+	stop     chan struct{}
+	stopOnce sync.Once
+	done     chan struct{}
+	err      error
 }
 
-func startGuest(ctx context.Context, state string, settings guestSettings, mounts []hostfs.Mount) *guest {
+// startGuest boots Debian with the shares, which it closes when the guest
+// has stopped.
+func startGuest(ctx context.Context, state string, settings guestSettings, mounts []hostfs.Mount, shares []*hostfs.Share) *guest {
 	ctx, cancel := context.WithCancelCause(ctx)
-	g := &guest{ctx: ctx, cancel: cancel, ready: make(chan struct{}),
-		done: make(chan struct{}), launch: make(chan uint16)}
+	g := &guest{ctx: ctx, cancel: cancel, sockets: vsock.New(), ready: make(chan struct{}),
+		stop: make(chan struct{}), done: make(chan struct{})}
 	go func() {
-		g.err = g.run(state, settings, mounts)
+		g.err = g.run(state, settings, mounts, shares)
 		cause := g.err
 		if cause == nil {
 			cause = errors.New("Debian stopped before the session completed")
@@ -92,15 +112,10 @@ func startGuest(ctx context.Context, state string, settings guestSettings, mount
 }
 
 func (g *guest) shutdown() error {
+	g.stopOnce.Do(func() { close(g.stop) })
 	timer := time.NewTimer(15 * time.Second)
 	defer timer.Stop()
 	select {
-	case g.launch <- 0:
-		select {
-		case <-g.done:
-			return g.err
-		case <-timer.C:
-		}
 	case <-g.done:
 		return g.err
 	case <-timer.C:
@@ -112,15 +127,23 @@ func (g *guest) shutdown() error {
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 
-func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount) error {
+// shareTag names a mount for the guest, which mounts the home first.
+func shareTag(i int) string {
+	if i == 0 {
+		return "home"
+	}
+	return fmt.Sprintf("drive%d", i)
+}
+
+func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount, shares []*hostfs.Share) error {
+	// Closing a share removes the files that stood for the guest's FIFOs
+	// and sockets, so it comes after the guest has stopped.
 	defer func() {
-		for _, m := range mounts {
-			m.Root.Close()
+		for _, s := range shares {
+			s.Close()
 		}
 	}()
-	// Runs after the services stop and before the roots close.
-	fsState := hostfs.NewState()
-	defer fsState.Close()
+	defer g.sockets.Close()
 	image, err := openDebianDisk(settings.Distro)
 	if err != nil {
 		return fmt.Errorf("open Debian image: %w", err)
@@ -146,36 +169,41 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount)
 		return err
 	}
 	ctx, cancel := context.WithCancelCause(g.ctx)
+	// The network is the guest's way out. The host reaches the guest
+	// through the sockets.
 	network, err := roomette.NewNetwork(ctx)
 	if err != nil {
 		cancel(nil)
 		return err
 	}
-	var s services
+	var services sync.WaitGroup
 	defer func() {
 		cancel(nil)
 		network.Close()
-		s.wg.Wait()
+		g.sockets.Close()
+		services.Wait()
 	}()
 	var stopping atomic.Bool
-	if err := s.startGuest(ctx, cancel, network, mounts, fsState, g.launch, &stopping); err != nil {
+	if err := g.serve(ctx, &services, mounts, &stopping); err != nil {
 		return err
 	}
-	g.network = network
-	close(g.ready)
 
 	var config strings.Builder
-	fmt.Fprintln(&config, "gateway="+quote(roomette.GatewayIP))
-	fmt.Fprintf(&config, "guest_ip=%s ports_port=%d\n", quote(roomette.GuestIP), guestPortsPort)
+	var guestShares []roomette.Share
 	config.WriteString("drives=(")
-	for i, m := range mounts[1:] {
-		fmt.Fprintf(&config, " [%d]=%s", sharePort(i+1), quote(m.Guest))
+	for i, s := range shares {
+		guestShares = append(guestShares, roomette.Share{Tag: shareTag(i), FS: s, Timeout: shareTimeout})
+		if i > 0 {
+			fmt.Fprintf(&config, " [%d]=%s", i, quote(mounts[i].Guest))
+		}
 	}
 	config.WriteString(" )\n")
 	var log bytes.Buffer
 	err = roomette.Run(ctx, roomette.Config{
 		Kernel:  kernel,
 		Network: network,
+		Sockets: g.sockets,
+		Shares:  guestShares,
 		Disks: []roomette.Disk{
 			image,
 			// Ordered flushes preserve file system consistency without waiting
@@ -184,14 +212,13 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount)
 		},
 		InitFiles: map[string][]byte{
 			"kw/layer/usr/local/bin/":         nil,
-			"kw/layer/usr/local/bin/xdg-open": xdgOpenScript(roomette.GatewayIP, guestOpenPort),
+			"kw/layer/usr/local/bin/xdg-open": []byte(xdgOpen),
 			"kw/layer/usr/local/sbin/":        nil,
 			"kw/layer/usr/local/sbin/kw-init": initScript,
 			"mola-config":                     []byte(config.String()),
 			"mola-session":                    sessionScript,
 			"mola-launch":                     launchScript,
 			"mola-ports":                      portsScript,
-			"mola-relay":                      relayScript,
 			"etc/inittab":                     []byte("::sysinit:/bin/sh /mola-rescue\n"),
 			"mola-rescue":                     []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
 		},
@@ -206,5 +233,54 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, strings.TrimSpace(log.String()))
 	}
+	return nil
+}
+
+// serve starts what the host provides to the guest until ctx ends.
+func (g *guest) serve(ctx context.Context, services *sync.WaitGroup, mounts []hostfs.Mount, stopping *atomic.Bool) error {
+	ready, err := g.sockets.Listen(hostReadyPort)
+	if err != nil {
+		return err
+	}
+	ports, err := g.sockets.Listen(hostPortsPort)
+	if err != nil {
+		return err
+	}
+	opener, err := g.sockets.Listen(hostOpenPort)
+	if err != nil {
+		return err
+	}
+	context.AfterFunc(ctx, func() {
+		ready.Close()
+		ports.Close()
+	})
+	// The guest opens this stream when its services listen, and shuts
+	// down when the host closes it.
+	services.Go(func() {
+		c, err := ready.Accept()
+		ready.Close()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		close(g.ready)
+		select {
+		case <-g.stop:
+			stopping.Store(true)
+		case <-ctx.Done():
+		}
+	})
+	services.Go(func() {
+		c, err := ports.Accept()
+		ports.Close()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		stop := context.AfterFunc(ctx, func() { c.Close() })
+		defer stop()
+		forwardPorts(ctx, g.sockets, c)
+	})
+	services.Go(func() { serveOpen(ctx, opener, mounts) })
 	return nil
 }

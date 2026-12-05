@@ -3,6 +3,7 @@ package shell
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"strconv"
@@ -10,17 +11,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/adrianliechti/roomette"
+	"github.com/adrianliechti/roomette/vsock"
 )
 
-// guestPortsPort receives the guest's listening TCP ports, one line with
-// the whole set whenever it changes.
-const guestPortsPort = 10001
-
 // forwardPorts opens each listening guest port on the host's loopback, as
-// WSL and Lima do, until the guest stops reporting.
-func forwardPorts(ctx context.Context, network *roomette.Network, report io.Reader) error {
-	f := portForwarder{ctx: ctx, network: network, open: map[uint16]*forward{}}
+// WSL and Lima do, until the guest stops reporting. A report is one line
+// with all the ports, sent whenever the set changes.
+func forwardPorts(ctx context.Context, sockets *vsock.Device, report io.Reader) error {
+	f := portForwarder{ctx: ctx, sockets: sockets, open: map[uint16]*forward{}}
 	defer f.close()
 	lines := bufio.NewScanner(report)
 	for lines.Scan() {
@@ -37,7 +35,7 @@ func forwardPorts(ctx context.Context, network *roomette.Network, report io.Read
 
 type portForwarder struct {
 	ctx     context.Context
-	network *roomette.Network
+	sockets *vsock.Device
 	// A port that the host already uses maps to nil until the guest
 	// stops listening, so it is not retried every report.
 	open  map[uint16]*forward
@@ -119,11 +117,16 @@ func (f *portForwarder) accept(ln net.Listener, port uint16) {
 		}
 		f.conns.Go(func() {
 			defer c.Close()
-			g, err := f.network.Dial(f.ctx, port)
+			// The guest connects the stream to the port that its first
+			// line names, on its loopback.
+			g, err := f.sockets.Dial(f.ctx, guestForwardPort)
 			if err != nil {
 				return
 			}
 			defer g.Close()
+			if _, err := fmt.Fprintln(g, port); err != nil {
+				return
+			}
 			stop := context.AfterFunc(f.ctx, func() {
 				c.Close()
 				g.Close()

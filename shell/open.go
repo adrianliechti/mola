@@ -9,16 +9,12 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/adrianliechti/mola/internal/hostfs"
 )
-
-// guestOpenPort receives xdg-open requests from the guest.
-const guestOpenPort = 10002
 
 // The guest's xdg-open hands its argument to the host. A relative path has
 // already been made absolute. Exit code 2 means a missing file and 4 a
@@ -42,17 +38,14 @@ if [[ $target == /* && ! -e $target ]]; then
     echo "xdg-open: file '$1' does not exist" >&2
     exit 2
 fi
-exec 3<>/dev/tcp/@GATEWAY@/@PORT@ || exit 4
-printf '%s\0' "$target" >&3
+# The host answers on a stream to its port 2002.
+/usr/bin/kwbox vsock open 3=2002 -- /bin/bash -c '
+printf "%s\\0" "$1" >&3
 IFS= read -r reply <&3
 [[ $reply == ok ]] && exit 0
 echo "xdg-open: ${reply:-the host did not answer}" >&2
-exit 4
+exit 4' xdg-open "$target" || exit 4
 `
-
-func xdgOpenScript(gateway string, port uint16) []byte {
-	return []byte(strings.NewReplacer("@GATEWAY@", gateway, "@PORT@", strconv.Itoa(int(port))).Replace(xdgOpen))
-}
 
 // openHost starts the host's default application. Tests replace it.
 var openHost = hostOpen

@@ -70,9 +70,9 @@ printf 'hello\n' | ./mola -- tr a-z A-Z
 
 Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
-The home and drive mounts use 9P on the guest's private network and accesses files with the host account's permissions. Directory listings skip entries whose metadata the host denies, including protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
+The home and drive mounts are virtio-fs shares that access files with the host account's permissions. Debian asks the host about a file again after a second, so a change that a host program makes shows up within that time, and it keeps what it has read of a file until the file's modification time or size changes. Directory listings skip protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
-`flock` and `fcntl` record locks work in the mounts, so SQLite databases and lock files there behave as on a Linux disk. The locks coordinate guest processes only, and host programs do not see them. FIFOs and Unix sockets also work. Data passes through the guest kernel, so a host program cannot connect to them. While the guest runs, the host shows an empty file in place of each FIFO or socket. Mola removes these files when the guest shuts down.
+`flock` and `fcntl` record locks work in the mounts, so SQLite databases and lock files there behave as on a Linux disk. The locks coordinate guest processes only, and host programs do not see them. FIFOs and Unix sockets also work. Data passes through the guest kernel, so a host program cannot connect to them. While the guest runs, the host shows an empty file in place of each FIFO or socket. Mola removes these files when the guest shuts down. Files in the mounts belong to the Debian user. One that `root` creates, or that `chown` gives to another user, keeps that owner until the guest shuts down, because the host stores none.
 
 Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows).
 
@@ -97,7 +97,7 @@ Inside Debian, use `host.containers.internal` to reach services listening on the
 
 ## Reach a guest service
 
-Mola checks the guest's listening TCP ports about once a second and opens each one on the host's `127.0.0.1` and, where available, `::1`. This includes services bound only to the guest's own loopback, which many development servers use by default. For a server started in Debian on port 3000, open `http://localhost:3000/` on the host. A port that a host program already serves is left alone. Forwarding ends when the service stops listening or the guest shuts down.
+Mola checks the guest's listening TCP ports about once a second and opens each one on the host's `127.0.0.1` and, where available, `::1`. This includes services bound only to the guest's own loopback, which many development servers use by default. For a server started in Debian on port 3000, open `http://localhost:3000/` on the host. A port that a host program already serves is left alone. Forwarding ends when the service stops listening or the guest shuts down. Connections arrive on the guest's loopback, so a service bound to one other address only is not forwarded.
 
 ## Open files and links on the host
 
@@ -105,7 +105,7 @@ Mola checks the guest's listening TCP ports about once a second and opens each o
 
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, and a guest port reached from the host. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, a guest port reached from the host, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 

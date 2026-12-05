@@ -1,12 +1,11 @@
 module github.com/adrianliechti/mola
 
-go 1.26.0
+go 1.27.4
 
 require (
-	github.com/adrianliechti/roomette v0.0.0-20261201205200-939346840a80
+	github.com/adrianliechti/roomette v0.0.0-20261205230837-4e522074b5d7
 	github.com/creack/pty v1.1.24
 	github.com/gofrs/flock v0.13.1
-	github.com/hugelgupf/p9 v0.5.1
 	github.com/sirupsen/logrus v1.10.2
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0

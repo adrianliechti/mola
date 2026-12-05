@@ -1,7 +1,15 @@
 #!/bin/bash
+# One session. The host opened the stream that is this script's input and
+# output. It carries the session's settings, then the terminal's sizes, and
+# back the command's exit status. The host closes it to end the session.
 set -eu
-gateway=$1
-exec 6<>"/dev/tcp/$gateway/$2"
+if [[ $# == 0 ]]; then
+    # The first line names the host port for the command's input, output
+    # and error streams, which the host accepts in that order.
+    IFS= read -r port
+    exec /usr/bin/kwbox vsock open 7="$port" 8="$port" 9="$port" -- /bin/bash "$0" "$port"
+fi
+exec 6<&0 </dev/null >/dev/null
 trap 'printf "error at line %d\n" "$LINENO" >&6' EXIT
 IFS= read -r -d '' config <&6
 eval "$config"
@@ -27,14 +35,13 @@ tty_path=-
 if [[ $terminal == yes ]]; then
     # script allocates a controlling PTY. The launcher records its name for
     # the resize watcher.
-    tty_path=/run/mola-tty-$2
+    tty_path=/run/mola-tty-$1
     printf -v line '%q ' "$launcher" "$workdir" "$tty_path" "$rows" "$cols" "${command[@]}"
     cmd=(script --quiet --return --flush --echo always --command "exec $line" /dev/null)
 fi
 
-exec 7<"/dev/tcp/$gateway/$stdin_port" 8>"/dev/tcp/$gateway/$stdout_port" 9>"/dev/tcp/$gateway/$stderr_port"
 # A PID namespace ties all descendants (including Bash jobs) to this session.
-# Closing the control socket kills the namespace without affecting other shells.
+# Closing the session's stream kills the namespace without affecting other shells.
 # Bash ignores INT and QUIT for async commands. Restore both for the guest job.
 # Keep a shell as namespace PID 1 to reap orphaned processes. If script
 # adopts the tmux server, its exit can stall the PTY relay.

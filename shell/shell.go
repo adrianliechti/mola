@@ -118,26 +118,36 @@ func Run(ctx context.Context, cfg Config, command ...string) (int, error) {
 	return runSession(ctx, mode, settings, cfg, command, output)
 }
 
-func openMounts(settings guestSettings) ([]hostfs.Mount, error) {
-	root, err := os.OpenRoot(settings.Home)
-	if err != nil {
-		return nil, fmt.Errorf("open shared home: %w", err)
-	}
-	mounts := []hostfs.Mount{{Guest: hostfs.Mountpoint, Root: root}}
+// hostMounts lists the host directories that the guest mounts: the home
+// first, then the drives.
+func hostMounts(settings guestSettings) []hostfs.Mount {
+	mounts := []hostfs.Mount{{Guest: hostfs.Mountpoint, Host: settings.Home}}
 	if !settings.DisableDrives {
 		mounts = append(mounts, hostDrives()...)
 	}
-	return mounts, nil
+	return mounts
+}
+
+// openShares opens the mounts for the guest and returns those it could
+// open. The home has to open. A drive can have disappeared.
+func openShares(mounts []hostfs.Mount) ([]hostfs.Mount, []*hostfs.Share, error) {
+	var opened []hostfs.Mount
+	var shares []*hostfs.Share
+	for i, m := range mounts {
+		share, err := hostfs.Open(m, mounts)
+		if err != nil {
+			if i > 0 {
+				continue
+			}
+			return nil, nil, fmt.Errorf("open shared home: %w", err)
+		}
+		opened = append(opened, m)
+		shares = append(shares, share)
+	}
+	return opened, shares, nil
 }
 
 func setWorkingDir(cfg *Config) error {
-	mounts, err := openMounts(guestSettings{Home: cfg.HomeDir, DisableDrives: cfg.DisableDrives})
-	if err != nil {
-		return err
-	}
-	for _, m := range mounts {
-		defer m.Root.Close()
-	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -146,7 +156,7 @@ func setWorkingDir(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	cfg.Dir = mappedDir(mounts, cwd)
+	cfg.Dir = mappedDir(hostMounts(guestSettings{Home: cfg.HomeDir, DisableDrives: cfg.DisableDrives}), cwd)
 	return nil
 }
 
