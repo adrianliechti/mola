@@ -56,7 +56,7 @@ func TestDebianShell(t *testing.T) {
 	const script = `set -eu
 . /etc/os-release
 test "$ID" = debian
-test "$(cat /sys/block/wda/ro)" = 1
+test "$(cat /sys/block/vda/ro)" = 1
 test "$HOME" = /home/user
 test "$(id -u)" = 1000
 test -z "$(sudo -n find /var/lib/apt/lists /var/cache/apt -type f -print -quit)"
