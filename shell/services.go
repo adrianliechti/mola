@@ -10,84 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"time"
 
-	"github.com/adrianliechti/mola/internal/hostfs"
-	"github.com/adrianliechti/roomette"
 	"golang.org/x/crypto/ssh"
 )
-
-type services struct {
-	wg sync.WaitGroup
-}
-
-// Each listener accepts one connection from the guest's private network.
-// Passing port zero allocates a separate port for a session stream.
-func (s *services) serve(ctx context.Context, network *roomette.Network, port uint16, handler func(net.Conn) error) (uint16, <-chan error, error) {
-	ln, err := network.Listen(port)
-	if err != nil {
-		return 0, nil, err
-	}
-	done := make(chan error, 1)
-	s.wg.Go(func() {
-		stop := context.AfterFunc(ctx, func() { ln.Close() })
-		c, err := ln.Accept()
-		stop()
-		ln.Close()
-		if err == nil {
-			defer c.Close()
-			stop = context.AfterFunc(ctx, func() {
-				c.SetDeadline(time.Now())
-				c.Close()
-			})
-			defer stop()
-			err = handler(c)
-		}
-		done <- err
-	})
-	return uint16(ln.Addr().(*net.TCPAddr).Port), done, nil
-}
-
-func sharePort(i int) uint16 { return 564 + uint16(i) }
-
-func (s *services) startGuest(ctx context.Context, cancel context.CancelCauseFunc, n *roomette.Network, mounts []hostfs.Mount, state *hostfs.State, launch <-chan uint16, stopping *atomic.Bool) error {
-	for i, m := range mounts {
-		share := &hostfs.Share{Mount: m, All: mounts, State: state}
-		_, _, err := s.serve(ctx, n, sharePort(i), func(c net.Conn) error { return share.Serve(c) })
-		if err != nil {
-			return err
-		}
-	}
-	if _, _, err := s.serve(ctx, n, guestPortsPort, func(c net.Conn) error { return forwardPorts(ctx, n, c) }); err != nil {
-		return err
-	}
-	opener, err := n.Listen(guestOpenPort)
-	if err != nil {
-		return err
-	}
-	s.wg.Go(func() { serveOpen(ctx, opener, mounts) })
-	_, _, err = s.serve(ctx, n, guestControlPort, func(c net.Conn) error {
-		for {
-			select {
-			case port := <-launch:
-				if port == 0 {
-					stopping.Store(true)
-				}
-				if _, err := fmt.Fprintln(c, port); err != nil {
-					cancel(fmt.Errorf("send guest control message: %w", err))
-					return err
-				}
-				if port == 0 {
-					return nil
-				}
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-	})
-	return err
-}
 
 type windowSize struct {
 	Rows, Cols uint32
@@ -104,6 +29,36 @@ type sessionRequest struct {
 	Env []string
 }
 
+// config is the request as the Bash assignments that the guest's session
+// script evaluates.
+func (r sessionRequest) config() string {
+	var config strings.Builder
+	fmt.Fprintf(&config, "workdir=%s\nexport TERM=%s\n", quote(string(r.Dir)), quote(r.Term))
+	for _, kv := range r.Env {
+		// The guest evaluates the names, so only plain names pass.
+		if name, value, ok := strings.Cut(kv, "="); ok && envName.MatchString(name) && !strings.ContainsRune(value, 0) {
+			fmt.Fprintf(&config, "export %s=%s\n", name, quote(value))
+		}
+	}
+	if r.Terminal {
+		fmt.Fprintf(&config, "terminal=yes rows=%d cols=%d\n", r.Size.Rows, r.Size.Cols)
+	} else {
+		fmt.Fprintln(&config, "terminal=no")
+	}
+	config.WriteString("command=(")
+	for _, arg := range r.Command {
+		config.WriteByte(' ')
+		config.WriteString(quote(string(arg)))
+	}
+	config.WriteString(" )\n")
+	return config.String()
+}
+
+// session runs one command in the guest. The host opens the session's
+// stream and names a port on it. The guest opens the command's input, output
+// and error streams to that port, in that order. Then the stream carries the
+// settings and the terminal's sizes to the guest, and the exit status back.
+// Closing it ends the command.
 func (g *guest) session(request sessionRequest, in io.Reader, ch ssh.Channel, requests <-chan *ssh.Request) (int, error) {
 	ctx, cancel := context.WithCancel(g.ctx)
 	defer cancel()
@@ -135,98 +90,116 @@ func (g *guest) session(request sessionRequest, in io.Reader, ch ssh.Channel, re
 	case <-ctx.Done():
 		return 1, context.Cause(ctx)
 	}
-	if ctx.Err() != nil {
-		return 1, context.Cause(ctx)
-	}
-	var s services
-	stdin, _, err := s.serve(ctx, g.network, 0, func(c net.Conn) error {
-		_, err := io.Copy(c, in)
-		return err
-	})
-	if err != nil {
-		return 1, err
-	}
-	stdout, outDone, err := s.serve(ctx, g.network, 0, func(c net.Conn) error {
-		_, err := io.Copy(ch, c)
-		return err
-	})
-	if err != nil {
-		return 1, err
-	}
-	stderr, errDone, err := s.serve(ctx, g.network, 0, func(c net.Conn) error {
-		_, err := io.Copy(ch.Stderr(), c)
-		return err
-	})
-	if err != nil {
-		return 1, err
-	}
-	var config strings.Builder
-	fmt.Fprintf(&config, "workdir=%s\nexport TERM=%s\n", quote(string(request.Dir)), quote(request.Term))
-	for _, kv := range request.Env {
-		// The guest evaluates the names, so only plain names pass.
-		if name, value, ok := strings.Cut(kv, "="); ok && envName.MatchString(name) && !strings.ContainsRune(value, 0) {
-			fmt.Fprintf(&config, "export %s=%s\n", name, quote(value))
-		}
-	}
-	fmt.Fprintf(&config, "stdin_port=%d stdout_port=%d stderr_port=%d\n", stdin, stdout, stderr)
-	if request.Terminal {
-		fmt.Fprintf(&config, "terminal=yes rows=%d cols=%d\n", request.Size.Rows, request.Size.Cols)
-	} else {
-		fmt.Fprintln(&config, "terminal=no")
-	}
-	config.WriteString("command=(")
-	for _, arg := range request.Command {
-		config.WriteByte(' ')
-		config.WriteString(quote(string(arg)))
-	}
-	config.WriteString(" )\n\x00")
 
-	var code int
-	port, status, err := s.serve(ctx, g.network, 0, func(c net.Conn) error {
-		if _, err := io.WriteString(c, config.String()); err != nil {
-			return err
+	streams, err := g.sockets.Listen(0)
+	if err != nil {
+		return 1, err
+	}
+	defer streams.Close()
+	control, err := g.sockets.Dial(ctx, guestSessionPort)
+	if err != nil {
+		return 1, fmt.Errorf("start Debian session: %w", err)
+	}
+	defer control.Close()
+	stop := context.AfterFunc(ctx, func() {
+		streams.Close()
+		control.Close()
+	})
+	defer stop()
+	if _, err := fmt.Fprintln(control, streams.Port()); err != nil {
+		return 1, fmt.Errorf("start Debian session: %w", err)
+	}
+
+	// The guest reports once, when the command has exited or the session
+	// could not start. A report before the streams are open is a failure,
+	// so it also ends the wait for them.
+	type result struct {
+		code int
+		err  error
+	}
+	status := make(chan result, 1)
+	go func() {
+		line, err := bufio.NewReader(io.LimitReader(control, 256)).ReadString('\n')
+		streams.Close()
+		line = strings.TrimSpace(line)
+		message, failed := strings.CutPrefix(line, "error ")
+		code, numErr := strconv.Atoi(line)
+		switch {
+		case err != nil:
+			status <- result{err: fmt.Errorf("read Debian session status: %w", err)}
+		case failed:
+			status <- result{err: fmt.Errorf("Debian session setup failed %s", message)}
+		case numErr != nil || code < 0 || code > 255:
+			status <- result{err: errors.New("Debian session setup failed")}
+		default:
+			status <- result{code: code}
 		}
-		resizeCtx, stop := context.WithCancel(ctx)
-		defer stop()
-		if request.Terminal {
-			go func() {
-				for {
-					select {
-					case size := <-sizes:
-						if _, err := fmt.Fprintf(c, "%d %d\n", size.Rows, size.Cols); err != nil {
-							return
-						}
-					case <-resizeCtx.Done():
+	}()
+	var stdio [3]net.Conn
+	for i := range stdio {
+		c, err := streams.Accept()
+		if err != nil {
+			select {
+			case r := <-status:
+				if r.err != nil {
+					err = r.err
+				}
+			case <-ctx.Done():
+				err = context.Cause(ctx)
+			}
+			return 1, err
+		}
+		defer c.Close()
+		stdio[i] = c
+	}
+	streams.Close()
+	if _, err := io.WriteString(control, request.config()+"\x00"); err != nil {
+		return 1, fmt.Errorf("start Debian session: %w", err)
+	}
+
+	go func() {
+		// The guest reads the end of the input when the stream closes.
+		_, _ = io.Copy(stdio[0], in)
+		stdio[0].Close()
+	}()
+	output := make(chan error, 2)
+	go func() {
+		_, err := io.Copy(ch, stdio[1])
+		output <- err
+	}()
+	go func() {
+		_, err := io.Copy(ch.Stderr(), stdio[2])
+		output <- err
+	}()
+	if request.Terminal {
+		go func() {
+			for {
+				select {
+				case size := <-sizes:
+					if _, err := fmt.Fprintf(control, "%d %d\n", size.Rows, size.Cols); err != nil {
 						return
 					}
+				case <-ctx.Done():
+					return
 				}
-			}()
-		}
-		line, err := bufio.NewReader(io.LimitReader(c, 256)).ReadString('\n')
-		if err != nil {
-			return fmt.Errorf("read Debian session status: %w", err)
-		}
-		line = strings.TrimSpace(line)
-		if message, ok := strings.CutPrefix(line, "error "); ok {
-			return fmt.Errorf("Debian session setup failed %s", message)
-		}
-		code, err = strconv.Atoi(line)
-		if err != nil || code < 0 || code > 255 {
-			return errors.New("Debian session setup failed")
-		}
-		return nil
-	})
-	if err != nil {
-		return 1, err
+			}
+		}()
 	}
+
+	var code int
 	select {
-	case g.launch <- port:
+	case r := <-status:
+		if r.err != nil {
+			return 1, r.err
+		}
+		code = r.code
 	case <-ctx.Done():
 		return 1, context.Cause(ctx)
 	}
-	for _, done := range []<-chan error{status, outDone, errDone} {
+	// The command's processes are gone, and what they wrote follows.
+	for range 2 {
 		select {
-		case err := <-done:
+		case err := <-output:
 			if err != nil {
 				return 1, err
 			}

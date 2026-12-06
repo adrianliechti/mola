@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 # check=skip=FromPlatformFlagConstDisallowed
 # Mola's Debian image: debian.erofs, the read-only root that Roomette mounts
-# under the guest's overlay. build.sh runs this build and writes the image
-# beside this file.
+# under the guest's overlay. build.sh runs this build, compresses the image
+# and writes it beside this file.
 #
 # The root is the official debian:trixie-slim for arm64, which leaves out
 # documentation, man pages and translations, with the packages below added
-# from snapshot.debian.org at DEBIAN_SNAPSHOT. Both are pinned, and every
-# file gets the snapshot's time, so a rebuild makes the same image.
+# from snapshot.debian.org at DEBIAN_SNAPSHOT. Both are pinned, and no file
+# is newer than the snapshot, so a rebuild makes the same image.
 
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ARG DEBIAN_SNAPSHOT=20261130T000000Z
@@ -97,8 +97,9 @@ rm -f /var/cache/ldconfig/aux-cache /var/lib/dpkg/*-old /var/cache/debconf/*-old
 EOF
 
 # mkfs.erofs from the same Debian release reads the root in place, with its
-# owners and modes, and gives every file the snapshot's time. Roomette finds
-# the image by its kwroot label.
+# owners and modes, and no file is newer than the snapshot. Roomette finds
+# the image by its kwroot label. The image is not compressed: the guest's
+# kernel reads it as it is, and Mola keeps it compressed on the host.
 FROM ${DEBIAN_IMAGE} AS erofs
 ARG DEBIAN_SNAPSHOT SOURCE_DATE_EPOCH
 RUN sed -i -e "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/$DEBIAN_SNAPSHOT|" \
@@ -106,7 +107,7 @@ RUN sed -i -e "s|http://deb.debian.org/debian-security|http://snapshot.debian.or
     apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 update && \
     apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 -y install --no-install-recommends erofs-utils
 RUN --mount=type=bind,from=rootfs,target=/rootfs \
-    mkfs.erofs --quiet --workers=1 -b4096 -Lkwroot -zzstd,level=12 -C65536 -Efragments,ztailpacking \
+    mkfs.erofs --quiet --workers=1 -b4096 -Lkwroot \
         -T"$SOURCE_DATE_EPOCH" -U00000000-0000-0000-0000-000000000000 /debian.erofs /rootfs && \
     fsck.erofs /debian.erofs
 

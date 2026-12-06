@@ -7,9 +7,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// hostDrives opens each local drive for /mnt/<letter>, as WSL does. It skips
+// hostDrives lists each local drive for /mnt/<letter>, as WSL does. It skips
 // network and optical drives, and drives without media or with a locked
-// volume. The caller closes the roots.
+// volume.
 func hostDrives() []hostfs.Mount {
 	mask, err := windows.GetLogicalDrives()
 	if err != nil {
@@ -34,7 +34,8 @@ func hostDrives() []hostfs.Mount {
 		if err != nil {
 			continue
 		}
-		drives = append(drives, hostfs.Mount{Guest: "/mnt/" + string(rune('a'+i)), Root: root})
+		root.Close()
+		drives = append(drives, hostfs.Mount{Guest: "/mnt/" + string(rune('a'+i)), Host: dir})
 	}
 	return drives
 }

@@ -1,12 +1,11 @@
 module github.com/adrianliechti/mola
 
-go 1.26.0
+go 1.27.4
 
 require (
-	github.com/adrianliechti/roomette v0.0.0-20261201205200-939346840a80
+	github.com/adrianliechti/roomette v0.0.0-20261206090005-9caa650362a8
 	github.com/creack/pty v1.1.24
 	github.com/gofrs/flock v0.13.1
-	github.com/hugelgupf/p9 v0.5.1
 	github.com/sirupsen/logrus v1.10.2
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0
@@ -20,6 +19,7 @@ require (
 	github.com/google/gopacket v1.1.19 // indirect
 	github.com/inetaf/tcpproxy v0.0.0-20260515195445-c159a6051109 // indirect
 	github.com/insomniacslk/dhcp v0.0.0-20240710054256-ddd8a41251c9 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/mdlayher/socket v0.8.0 // indirect
 	github.com/mdlayher/vsock v1.4.0 // indirect
 	github.com/miekg/dns v1.1.73 // indirect

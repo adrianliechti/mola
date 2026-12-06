@@ -14,15 +14,7 @@ func TestMappedDir(t *testing.T) {
 	if err := os.MkdirAll(home, 0700); err != nil {
 		t.Fatal(err)
 	}
-	var mounts []hostfs.Mount
-	for _, m := range []struct{ guest, host string }{{"/home/user", home}, {"/mnt/c", filepath.Dir(home)}} {
-		root, err := os.OpenRoot(m.host)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer root.Close()
-		mounts = append(mounts, hostfs.Mount{Guest: m.guest, Root: root})
-	}
+	mounts := []hostfs.Mount{{Guest: "/home/user", Host: home}, {Guest: "/mnt/c", Host: filepath.Dir(home)}}
 	for host, guest := range map[string]string{
 		home:                                    "/home/user",
 		filepath.Join(home, "src", "two words"): "/home/user/src/two words",

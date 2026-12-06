@@ -212,10 +212,10 @@ type workerServer struct {
 }
 
 func serveWorker(ctx context.Context, state string, settings guestSettings, notify func(workerStartup)) error {
-	return serveMountedWorker(ctx, state, settings, openMounts, notify)
+	return serveMountedWorker(ctx, state, settings, hostMounts(settings), notify)
 }
 
-func serveMountedWorker(ctx context.Context, state string, settings guestSettings, open func(guestSettings) ([]hostfs.Mount, error), notify func(workerStartup)) (err error) {
+func serveMountedWorker(ctx context.Context, state string, settings guestSettings, mounts []hostfs.Mount, notify func(workerStartup)) (err error) {
 	notified := false
 	defer func() {
 		if !notified && err != nil {
@@ -251,13 +251,13 @@ func serveMountedWorker(ctx context.Context, state string, settings guestSetting
 	}); err != nil {
 		return err
 	}
-	mounts, err := open(settings)
+	mounts, shares, err := openShares(mounts)
 	if err != nil {
 		os.Remove(path)
 		return err
 	}
 	s := workerServer{
-		listener: ln, guest: startGuest(ctx, state, settings, mounts), settings: settings.identity(),
+		listener: ln, guest: startGuest(ctx, state, settings, mounts, shares), settings: settings.identity(),
 		ssh: config, done: make(chan struct{}),
 	}
 	notified = true

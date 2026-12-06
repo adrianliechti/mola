@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/adrianliechti/roomette/virtiofs"
 )
 
 func TestSymlinksAcrossMounts(t *testing.T) {
@@ -20,50 +22,72 @@ func TestSymlinksAcrossMounts(t *testing.T) {
 	if os.Symlink("probe", filepath.Join(base, "probe")) != nil {
 		t.Skip("host does not permit symlinks")
 	}
-	var mounts []Mount
-	for _, m := range []Mount{{Guest: "/home/user"}, {Guest: "/mnt/c"}, {Guest: "/mnt/d"}} {
-		dir := map[string]string{"/home/user": home, "/mnt/c": drive, "/mnt/d": other}[m.Guest]
-		root, err := os.OpenRoot(dir)
+	mounts := []Mount{{Guest: "/home/user", Host: home}, {Guest: "/mnt/c", Host: drive}, {Guest: "/mnt/d", Host: other}}
+	open := func(m Mount) *Share {
+		s, err := Open(m, mounts)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer root.Close()
-		m.Root = root
-		mounts = append(mounts, m)
+		t.Cleanup(func() { s.Close() })
+		return s
 	}
-	inHome := &node{s: &Share{Mount: mounts[0], All: mounts}, path: "."}
-	inD := &node{s: &Share{Mount: mounts[2], All: mounts}, path: "."}
+	inHome, inD := open(mounts[0]), open(mounts[2])
 	if err := os.Symlink(filepath.Join(drive, "tools"), filepath.Join(home, "tools")); err != nil {
 		t.Fatal(err)
 	}
+	user := virtiofs.Owner{UID: 1000, GID: 1000}
 	for _, tc := range []struct {
-		dir           *node
+		share         *Share
 		target, host  string
 		hostDir, name string
 	}{
 		{inHome, "/mnt/d/data", filepath.Join(other, "data"), home, "to-d"},
 		{inD, "/home/user/notes", filepath.Join(home, "notes"), other, "to-home"},
 		{inHome, "/etc/hosts", filepath.FromSlash("/etc/hosts"), home, "outside"},
+		{inHome, "../sibling", filepath.FromSlash("../sibling"), home, "relative"},
 	} {
-		if _, err := tc.dir.Symlink(tc.target, tc.name, 0, 0); err != nil {
+		if err := tc.share.Symlink(tc.target, tc.name, user); err != nil {
 			t.Fatalf("symlink %s: %v", tc.name, err)
 		}
 		if got, err := os.Readlink(filepath.Join(tc.hostDir, tc.name)); err != nil || got != tc.host {
 			t.Errorf("host target of %s = %q, %v; want %q", tc.name, got, err, tc.host)
 		}
 	}
-	for dir, links := range map[*node]map[string]string{
-		inHome: {"to-d": "/mnt/d/data", "tools": "/mnt/c/tools", "outside": "/etc/hosts"},
+	for share, links := range map[*Share]map[string]string{
+		inHome: {"to-d": "/mnt/d/data", "tools": "/mnt/c/tools", "outside": "/etc/hosts", "relative": "../sibling"},
 		inD:    {"to-home": "/home/user/notes"},
 	} {
 		for name, want := range links {
-			_, f, err := dir.Walk([]string{name})
-			if err != nil {
-				t.Fatalf("walk %s: %v", name, err)
-			}
-			if got, err := f.Readlink(); err != nil || got != want {
+			if got, err := share.Readlink(name); err != nil || got != want {
 				t.Errorf("readlink %s = %q, %v; want %q", name, got, err, want)
 			}
+		}
+	}
+}
+
+func TestPaths(t *testing.T) {
+	base := t.TempDir()
+	home, drive := filepath.Join(base, "c", "home"), filepath.Join(base, "c")
+	mounts := []Mount{{Guest: "/home/user", Host: home}, {Guest: "/mnt/c", Host: drive}}
+	for guest, host := range map[string]string{
+		"/home/user":        home,
+		"/home/user/a/../b": filepath.Join(home, "b"),
+		"/mnt/c/x":          filepath.Join(drive, "x"),
+		"/etc/passwd":       "",
+		"/home/user/../x":   "",
+	} {
+		if got, ok := HostPath(mounts, guest); got != host || ok != (host != "") {
+			t.Errorf("HostPath(%q) = %q, %v; want %q", guest, got, ok, host)
+		}
+	}
+	for host, guest := range map[string]string{
+		home:                         "/home/user",
+		filepath.Join(home, "a b"):   "/home/user/a b",
+		filepath.Join(drive, "x"):    "/mnt/c/x",
+		filepath.Join(base, "other"): "",
+	} {
+		if got, ok := GuestPath(mounts, host); got != guest || ok != (guest != "") {
+			t.Errorf("GuestPath(%q) = %q, %v; want %q", host, got, ok, guest)
 		}
 	}
 }

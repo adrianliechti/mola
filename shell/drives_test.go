@@ -22,20 +22,7 @@ func TestDriveMounts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(c, "from-host"), []byte("host"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var mounts []hostfs.Mount
-	for guest, dir := range map[string]string{hostfs.Mountpoint: home, "/mnt/c": c, "/mnt/d": d} {
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer root.Close()
-		m := hostfs.Mount{Guest: guest, Root: root}
-		if guest == hostfs.Mountpoint {
-			mounts = append([]hostfs.Mount{m}, mounts...)
-		} else {
-			mounts = append(mounts, m)
-		}
-	}
+	mounts := []hostfs.Mount{{Guest: hostfs.Mountpoint, Host: home}, {Guest: "/mnt/c", Host: c}, {Guest: "/mnt/d", Host: d}}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	var out bytes.Buffer
@@ -48,9 +35,7 @@ ln -s /mnt/c/from-host ~/link
 test "$(cat ~/link)" = host`
 	settings := guestSettings{Home: home}
 	started := make(chan workerStartup, 1)
-	go serveMountedWorker(ctx, cfg.StateDir, settings, func(guestSettings) ([]hostfs.Mount, error) {
-		return mounts, nil
-	}, func(reply workerStartup) { started <- reply })
+	go serveMountedWorker(ctx, cfg.StateDir, settings, mounts, func(reply workerStartup) { started <- reply })
 	if reply := <-started; reply.Error != "" || reply.Busy {
 		t.Fatalf("start guest: %+v", reply)
 	}
