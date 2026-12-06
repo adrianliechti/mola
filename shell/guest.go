@@ -87,10 +87,9 @@ type guest struct {
 	// ready closes when the guest's services listen.
 	ready chan struct{}
 	// stop closes to shut the guest down.
-	stop     chan struct{}
-	stopOnce sync.Once
-	done     chan struct{}
-	err      error
+	stop chan struct{}
+	done chan struct{}
+	err  error
 }
 
 // startGuest boots Debian with the shares, which it closes when the guest
@@ -111,8 +110,9 @@ func startGuest(ctx context.Context, state string, settings guestSettings, mount
 	return g
 }
 
+// shutdown stops the guest and waits for it. It is called once.
 func (g *guest) shutdown() error {
-	g.stopOnce.Do(func() { close(g.stop) })
+	close(g.stop)
 	timer := time.NewTimer(15 * time.Second)
 	defer timer.Stop()
 	select {
@@ -143,7 +143,6 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount,
 			s.Close()
 		}
 	}()
-	defer g.sockets.Close()
 	image, err := openDebianDisk(settings.Distro)
 	if err != nil {
 		return fmt.Errorf("open Debian image: %w", err)

@@ -17,7 +17,7 @@ import (
 // forwardPorts opens each listening guest port on the host's loopback, as
 // WSL and Lima do, until the guest stops reporting. A report is one line
 // with all the ports, sent whenever the set changes.
-func forwardPorts(ctx context.Context, sockets *vsock.Device, report io.Reader) error {
+func forwardPorts(ctx context.Context, sockets *vsock.Device, report io.Reader) {
 	f := portForwarder{ctx: ctx, sockets: sockets, open: map[uint16]*forward{}}
 	defer f.close()
 	lines := bufio.NewScanner(report)
@@ -30,7 +30,6 @@ func forwardPorts(ctx context.Context, sockets *vsock.Device, report io.Reader) 
 		}
 		f.update(want)
 	}
-	return lines.Err()
 }
 
 type portForwarder struct {

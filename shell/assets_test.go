@@ -51,14 +51,15 @@ func TestOwnDistro(t *testing.T) {
 		t.Fatal(err)
 	}
 	disk, err := openDebianDisk(compressed)
-	if err != nil || disk.Image == nil {
+	if err != nil || disk.Image == nil || disk.File == nil {
 		t.Fatalf("compressed: %+v, %v", disk, err)
 	}
+	disk.File.Close()
 	plain := filepath.Join(dir, "debian.erofs")
 	if err := os.WriteFile(plain, make([]byte, 8192), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if disk, err = openDebianDisk(plain); err != nil || disk.File == nil || disk.Size != 8192 || !disk.ReadOnly {
+	if disk, err = openDebianDisk(plain); err != nil || disk.File == nil || disk.Image != nil || disk.Size != 8192 || !disk.ReadOnly {
 		t.Fatalf("plain: %+v, %v", disk, err)
 	}
 	disk.File.Close()

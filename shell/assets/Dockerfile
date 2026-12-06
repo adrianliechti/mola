@@ -6,8 +6,8 @@
 #
 # The root is the official debian:trixie-slim for arm64, which leaves out
 # documentation, man pages and translations, with the packages below added
-# from snapshot.debian.org at DEBIAN_SNAPSHOT. Both are pinned, and every
-# file gets the snapshot's time, so a rebuild makes the same image.
+# from snapshot.debian.org at DEBIAN_SNAPSHOT. Both are pinned, and no file
+# is newer than the snapshot, so a rebuild makes the same image.
 
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ARG DEBIAN_SNAPSHOT=20261130T000000Z

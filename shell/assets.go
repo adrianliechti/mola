@@ -34,7 +34,8 @@ func stateDir(dir string) (string, error) {
 }
 
 // openDebianDisk returns the root's disk: the bundled image, or the file at
-// path, which is an image as build.sh leaves it or an uncompressed one.
+// path, which is an image as build.sh leaves it or an uncompressed one. The
+// caller closes the disk's file, if it has one.
 func openDebianDisk(path string) (roomette.Disk, error) {
 	if path == "" {
 		image, err := zdisk.Open(strings.NewReader(debianImage), int64(len(debianImage)))
@@ -60,7 +61,8 @@ func openDebianDisk(path string) (roomette.Disk, error) {
 		f.Close()
 		return roomette.Disk{}, err
 	}
-	return roomette.Disk{Image: image, Size: image.Size()}, nil
+	// The guest reads the image; the file is the disk's for whoever closes it.
+	return roomette.Disk{File: f, Image: image, Size: image.Size()}, nil
 }
 
 func atomicFile(path string, fill func(*os.File) error) error {

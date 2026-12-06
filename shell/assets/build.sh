@@ -10,7 +10,7 @@ umask 022
 cd "$(dirname -- "$0")"
 
 snapshot=$(sed -n 's/^ARG DEBIAN_SNAPSHOT=//p' Dockerfile)
-# The snapshot's time, for every file and for /etc/shadow.
+# The snapshot's time, which no file is newer than, and /etc/shadow's day.
 epoch=$(date -u -d "$(printf '%s' "$snapshot" | sed 's/^\(....\)\(..\)\(..\)T.*/\1-\2-\3/')" +%s 2>/dev/null) ||
     epoch=$(date -u -j -f %Y%m%dT%H%M%SZ "$snapshot" +%s)
 
