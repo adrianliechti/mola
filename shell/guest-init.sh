@@ -6,7 +6,6 @@ trap 'echo "Debian guest setup failed" >&2; exec "$bb" halt -f' EXIT
 source /run/kw-lower/mola-config
 grep -qx upper=data /run/kw-base || { cat /run/kw-base >&2; exit 1; }
 /usr/lib/kw/rc
-/usr/lib/kw/net
 mount -t virtiofs -o nodev,nosuid home /home/user
 # A removable drive can disappear after the host opened it.
 for i in "${!drives[@]}"; do

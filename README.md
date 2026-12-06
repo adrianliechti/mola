@@ -81,7 +81,7 @@ Run `mola` in two terminals to open two shells in the same Debian guest. They se
 | Setting | Purpose |
 | --- | --- |
 | `MOLA_HOME` | Override the default `.mola` directory in your user profile for the writable guest disk and session state. |
-| `ROOMETTE_DISTRO` | Use an existing compatible `debian.erofs`. |
+| `ROOMETTE_DISTRO` | Use an existing compatible image: a `debian.erofs.zst` as `build.sh` makes it, or an uncompressed `debian.erofs`. |
 | `ROOMETTE_KERNEL` | Override the embedded kernel bundle. |
 | `ROOMETTE_DIR` | Load the kernel from a Roomette checkout's `bundle/roomette.wasm`. |
 
@@ -105,13 +105,13 @@ Mola checks the guest's listening TCP ports about once a second and opens each o
 
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, a guest port reached from the host, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, a guest port reached from the host, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 
 `shell/assets/Dockerfile` builds the Debian image from the official `debian:trixie-slim` image for ARM64 and Debian packages from snapshot.debian.org. Both are pinned, so a rebuild produces the same file. The slim image leaves out documentation, man pages, and translations. On top of it the build adds the command-line tools, the `user` account with passwordless `sudo`, and the APT settings described above. To add a package, put its name in `PACKAGES`. To pick up newer packages, move `DEBIAN_SNAPSHOT` to a later date.
 
-`build.sh` runs the build with Docker, then writes `debian.erofs` and its checksum. The kernel is the one embedded in the pinned Roomette module, so updating Roomette with `go get` updates it too. Docker must be able to run ARM64 Linux programs, which it does natively on Apple silicon and ARM64 Linux and through emulation elsewhere.
+`build.sh` runs the build with Docker, compresses the image with Roomette's `zdisk`, and writes `debian.erofs.zst` and its checksum. The image itself is an erofs without compression: Mola decompresses what the guest reads, and `zstd -d` gives the image back. The kernel is the one embedded in the pinned Roomette module, so updating Roomette with `go get` updates it too. Docker must be able to run ARM64 Linux programs, which it does natively on Apple silicon and ARM64 Linux and through emulation elsewhere.
 
 ```sh
 shell/assets/build.sh
