@@ -201,12 +201,16 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 		}
 	}
 	config.WriteString(" )\n")
+	// The host's certificate authorities, such as a company's, which Debian
+	// then trusts too. Without them it trusts its own.
+	certs, _ := roomette.HostCertificates()
 	var log bytes.Buffer
 	err = roomette.Run(ctx, roomette.Config{
-		Kernel:  kernel,
-		Network: network,
-		Sockets: g.sockets,
-		Shares:  guestShares,
+		Kernel:       kernel,
+		Network:      network,
+		Certificates: certs,
+		Sockets:      g.sockets,
+		Shares:       guestShares,
 		Disks: []roomette.Disk{
 			image,
 			// Ordered flushes preserve file system consistency without waiting
