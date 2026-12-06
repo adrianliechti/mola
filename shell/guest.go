@@ -94,12 +94,12 @@ type guest struct {
 
 // startGuest boots Debian with the shares, which it closes when the guest
 // has stopped.
-func startGuest(ctx context.Context, state string, settings guestSettings, mounts []hostfs.Mount, shares []*hostfs.Share) *guest {
+func startGuest(ctx context.Context, state string, settings guestSettings, shares []*hostfs.Share) *guest {
 	ctx, cancel := context.WithCancelCause(ctx)
 	g := &guest{ctx: ctx, cancel: cancel, sockets: vsock.New(), ready: make(chan struct{}),
 		stop: make(chan struct{}), done: make(chan struct{})}
 	go func() {
-		g.err = g.run(state, settings, mounts, shares)
+		g.err = g.run(state, settings, shares)
 		cause := g.err
 		if cause == nil {
 			cause = errors.New("Debian stopped before the session completed")
@@ -135,7 +135,7 @@ func shareTag(i int) string {
 	return fmt.Sprintf("drive%d", i)
 }
 
-func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount, shares []*hostfs.Share) error {
+func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share) error {
 	// Closing a share removes the files that stood for the guest's FIFOs
 	// and sockets, so it comes after the guest has stopped.
 	defer func() {
@@ -183,6 +183,10 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount,
 		services.Wait()
 	}()
 	var stopping atomic.Bool
+	mounts := make([]hostfs.Mount, len(shares))
+	for i, s := range shares {
+		mounts[i] = s.Mount()
+	}
 	if err := g.serve(ctx, &services, mounts, &stopping); err != nil {
 		return err
 	}
@@ -193,7 +197,7 @@ func (g *guest) run(state string, settings guestSettings, mounts []hostfs.Mount,
 	for i, s := range shares {
 		guestShares = append(guestShares, roomette.Share{Tag: shareTag(i), FS: s, Timeout: shareTimeout})
 		if i > 0 {
-			fmt.Fprintf(&config, " [%d]=%s", i, quote(mounts[i].Guest))
+			fmt.Fprintf(&config, " [%d]=%s", i, quote(s.Mount().Guest))
 		}
 	}
 	config.WriteString(" )\n")

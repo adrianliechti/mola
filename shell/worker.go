@@ -251,13 +251,13 @@ func serveMountedWorker(ctx context.Context, state string, settings guestSetting
 	}); err != nil {
 		return err
 	}
-	mounts, shares, err := openShares(mounts)
+	shares, err := openShares(mounts)
 	if err != nil {
 		os.Remove(path)
 		return err
 	}
 	s := workerServer{
-		listener: ln, guest: startGuest(ctx, state, settings, mounts, shares), settings: settings.identity(),
+		listener: ln, guest: startGuest(ctx, state, settings, shares), settings: settings.identity(),
 		ssh: config, done: make(chan struct{}),
 	}
 	notified = true

@@ -70,6 +70,9 @@ type Share struct {
 	all []Mount
 }
 
+// Mount is the mount that the share is of.
+func (s *Share) Mount() Mount { return s.mount }
+
 // Open returns the share of a mount in a guest that has all the mounts.
 // Close it after the guest has stopped.
 func Open(m Mount, all []Mount) (*Share, error) {

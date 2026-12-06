@@ -130,8 +130,7 @@ func hostMounts(settings guestSettings) []hostfs.Mount {
 
 // openShares opens the mounts for the guest and returns those it could
 // open. The home has to open. A drive can have disappeared.
-func openShares(mounts []hostfs.Mount) ([]hostfs.Mount, []*hostfs.Share, error) {
-	var opened []hostfs.Mount
+func openShares(mounts []hostfs.Mount) ([]*hostfs.Share, error) {
 	var shares []*hostfs.Share
 	for i, m := range mounts {
 		share, err := hostfs.Open(m, mounts)
@@ -139,12 +138,11 @@ func openShares(mounts []hostfs.Mount) ([]hostfs.Mount, []*hostfs.Share, error) 
 			if i > 0 {
 				continue
 			}
-			return nil, nil, fmt.Errorf("open shared home: %w", err)
+			return nil, fmt.Errorf("open shared home: %w", err)
 		}
-		opened = append(opened, m)
 		shares = append(shares, share)
 	}
-	return opened, shares, nil
+	return shares, nil
 }
 
 func setWorkingDir(cfg *Config) error {
