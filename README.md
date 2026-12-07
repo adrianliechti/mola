@@ -17,7 +17,7 @@ Run `sudo apt update` before looking up or installing new packages in a fresh gu
 
 Debian trusts the certificate authorities that the host trusts, such as a company's root for a proxy that inspects TLS: macOS's keychains, Windows' certificate stores, or on Linux the files that `SSL_CERT_FILE` and `SSL_CERT_DIR` name or the distribution's bundle. They are in `/usr/local/share/ca-certificates`, and `update-ca-certificates` runs at a start when they changed. Programs that bring a bundle of their own, such as Node.js and Python's `certifi`, read Debian's only when told: `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE` set to `/etc/ssl/certs/ca-certificates.crt`.
 
-Each session gets the host's `LANG`, `LANGUAGE`, and `LC_*` settings. A locale that Debian lacks, such as `de_CH.UTF-8` or macOS's `LC_CTYPE=UTF-8`, becomes `C.UTF-8`, which keeps UTF-8 text. Without a host setting, `LANG` is `C.UTF-8`. Sessions also get the host's proxy servers as `http_proxy`, `https_proxy`, `ftp_proxy`, and `all_proxy`, in lower and upper case: the host's variables, or where it sets none, the proxy servers of macOS's or Windows' network settings (an automatic configuration, PAC, is not read). A proxy on the host's loopback is reached through the host address, and `no_proxy` adds `localhost`, the guest's and the host's addresses, and the host names in [Reach a host service](#reach-a-host-service) to the host's list. `XDG_RUNTIME_DIR` is `/run/user/1000`, a directory in guest memory, so sockets that programs such as `gpg-agent` create stay out of the shared home.
+Each session gets the host's `LANG`, `LANGUAGE`, and `LC_*` settings. A locale that Debian lacks, such as `de_CH.UTF-8` or macOS's `LC_CTYPE=UTF-8`, becomes `C.UTF-8`, which keeps UTF-8 text. Without a host setting, `LANG` is `C.UTF-8`. Sessions also get the host's proxy servers as `http_proxy`, `https_proxy`, `ftp_proxy`, and `all_proxy`, in lower and upper case: the host's variables, or where it sets none, the proxy servers of macOS's or Windows' network settings (an automatic configuration, PAC, is not read). A proxy on the host's loopback is reached through the host address, and `no_proxy` adds `localhost` and the guest's and the host's addresses to the host's list. `XDG_RUNTIME_DIR` is `/run/user/1000`, a directory in guest memory, so sockets that programs such as `gpg-agent` create stay out of the shared home.
 
 If you launch from inside your host home, Bash opens in the matching directory. For example, starting in `C:\Users\Adrian\src` on Windows opens `/home/user/src`. On Windows, starting elsewhere on a local drive opens the matching drive directory, so `D:\src` opens `/mnt/d/src`. Starting anywhere else opens `/home/user`. Bash runs as Debian's `user` account with passwordless `sudo`. Type `exit` or press Ctrl-D to close the session.
 
@@ -87,19 +87,23 @@ Run `mola` in two terminals to open two shells in the same Debian guest. They se
 | `ROOMETTE_KERNEL` | Override the embedded kernel bundle. |
 | `ROOMETTE_DIR` | Load the kernel from a Roomette checkout's `bundle/roomette.wasm`. |
 
-## Reach a host service
+## One localhost
 
-Inside Debian, use `host.containers.internal` to reach services listening on the host's `127.0.0.1`. For an HTTP server on host port 8080, run the following from your host shell.
+Debian and the host share `localhost`, in both directions, for TCP and UDP, over `127.0.0.1` and `::1`. A port belongs to the side that listens on it.
+
+For an HTTP server on host port 8080, run the following from your host shell.
 
 ```sh
-./mola -- curl http://host.containers.internal:8080/
+./mola -- curl http://localhost:8080/
 ```
 
-`host.docker.internal` is an alias for the same address. Inside Debian, `localhost` refers to the guest itself.
+For a server started in Debian on port 3000, open `http://localhost:3000/` on the host. This includes services bound only to Debian's own loopback, which many development servers use by default. A port appears on the host within about a second of the service listening, and goes when the service stops or the guest shuts down.
 
-## Reach a guest service
-
-Mola checks the guest's listening TCP ports about once a second and opens each one on the host's `127.0.0.1` and, where available, `::1`. This includes services bound only to the guest's own loopback, which many development servers use by default. For a server started in Debian on port 3000, open `http://localhost:3000/` on the host. A port that a host program already serves is left alone. Forwarding ends when the service stops listening or the guest shuts down. Connections arrive on the guest's loopback, so a service bound to one other address only is not forwarded.
+- Where both sides listen on a port, each side reaches its own. A port that the host already serves is not opened for the guest.
+- A port that neither side has is refused at once, as on one machine.
+- UDP works the same way for the ports that a program chose itself (below 32768).
+- A container with a network of its own, such as one on Docker's default bridge inside Debian, keeps its own `localhost`. Its published ports (`-p`) are Debian's, and so the host's too. A container with `--network host` shares the host's `localhost` with Debian.
+- The host is also at `192.168.127.254` from Debian and from containers inside it, for anything that listens on the host's loopback.
 
 ## Open files and links on the host
 
@@ -107,7 +111,7 @@ Mola checks the guest's listening TCP ports about once a second and opens each o
 
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, a guest port reached from the host, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 

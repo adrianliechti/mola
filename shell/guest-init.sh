@@ -17,11 +17,8 @@ done
 # than into the shared home.
 install -d -m 700 -o user -g user /run/user/1000
 export HOME=/home/user USER=user LOGNAME=user SHELL=/bin/bash
-# The host opens a stream to port 1024 for each session, and one to port
-# 1025 for each connection to a TCP port of the guest's loopback.
+# The host opens a stream to port 1024 for each session.
 kwbox vsock listen -d 1024 -- /bin/bash /run/kw-lower/mola-session
-kwbox vsock forward -d 1025
-kwbox vsock open 0,1=2001 -- /bin/bash /run/kw-lower/mola-ports &
 # This stream tells the host that the guest is ready. The host closes it to
 # shut the guest down.
 kwbox vsock open 0=2000 -- "$bb" cat >/dev/null || :
