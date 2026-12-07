@@ -29,19 +29,14 @@ var sessionScript []byte
 //go:embed launch.sh
 var launchScript []byte
 
-//go:embed guest-ports.sh
-var portsScript []byte
-
 // The host and the guest talk over AF_VSOCK streams. The guest scripts use
 // the same port numbers.
 const (
-	// The guest serves these.
+	// The guest serves this.
 	guestSessionPort = 1024 // one stream per session
-	guestForwardPort = 1025 // one stream per connection to a guest TCP port
 
 	// The host serves these.
 	hostReadyPort = 2000 // open from the guest's start to its shutdown
-	hostPortsPort = 2001 // the guest's listening TCP ports
 	hostOpenPort  = 2002 // xdg-open requests
 )
 
@@ -168,8 +163,9 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 		return err
 	}
 	ctx, cancel := context.WithCancelCause(g.ctx)
-	// The network is the guest's way out. The host reaches the guest
-	// through the sockets.
+	// The network is the guest's way out, and its localhost is the host's
+	// (Loopback below): a port that a program listens on, on either side,
+	// is on the other side's localhost too.
 	network, err := roomette.NewNetwork(ctx)
 	if err != nil {
 		cancel(nil)
@@ -208,6 +204,7 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 	err = roomette.Run(ctx, roomette.Config{
 		Kernel:       kernel,
 		Network:      network,
+		Loopback:     true,
 		Certificates: certs,
 		Sockets:      g.sockets,
 		Shares:       guestShares,
@@ -225,7 +222,6 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 			"mola-config":                     []byte(config.String()),
 			"mola-session":                    sessionScript,
 			"mola-launch":                     launchScript,
-			"mola-ports":                      portsScript,
 			"etc/inittab":                     []byte("::sysinit:/bin/sh /mola-rescue\n"),
 			"mola-rescue":                     []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
 		},
@@ -249,18 +245,11 @@ func (g *guest) serve(ctx context.Context, services *sync.WaitGroup, mounts []ho
 	if err != nil {
 		return err
 	}
-	ports, err := g.sockets.Listen(hostPortsPort)
-	if err != nil {
-		return err
-	}
 	opener, err := g.sockets.Listen(hostOpenPort)
 	if err != nil {
 		return err
 	}
-	context.AfterFunc(ctx, func() {
-		ready.Close()
-		ports.Close()
-	})
+	context.AfterFunc(ctx, func() { ready.Close() })
 	// The guest opens this stream when its services listen, and shuts
 	// down when the host closes it.
 	services.Go(func() {
@@ -276,17 +265,6 @@ func (g *guest) serve(ctx context.Context, services *sync.WaitGroup, mounts []ho
 			stopping.Store(true)
 		case <-ctx.Done():
 		}
-	})
-	services.Go(func() {
-		c, err := ports.Accept()
-		ports.Close()
-		if err != nil {
-			return
-		}
-		defer c.Close()
-		stop := context.AfterFunc(ctx, func() { c.Close() })
-		defer stop()
-		forwardPorts(ctx, g.sockets, c)
 	})
 	services.Go(func() { serveOpen(ctx, opener, mounts) })
 	return nil

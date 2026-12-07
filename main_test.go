@@ -217,6 +217,23 @@ func TestHostIntegration(t *testing.T) {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
+	// A service on the host's loopback, which is the guest's localhost too.
+	onHost, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer onHost.Close()
+	go func() {
+		for {
+			c, err := onHost.Accept()
+			if err != nil {
+				return
+			}
+			fmt.Fprintln(c, "from-host")
+			c.Close()
+		}
+	}()
+	hostPort := onHost.Addr().(*net.TCPAddr).Port
 	const script = `set -eu
 test "$(hostname)" = mola
 # Debian lacks the host's locale, but keeps its character set.
@@ -238,11 +255,16 @@ perl -MIO::Socket::UNIX -e '
     if (!fork) { my $c = IO::Socket::UNIX->new(Peer => "sock") or die "connect: $!"; print $c "over-socket\n"; exit }
     my $c = $s->accept; print scalar <$c>; wait' | grep -qx over-socket
 test -S sock
+# The host's service, at the guest's own localhost, by either address.
+test "$(cat < /dev/tcp/127.0.0.1/"$2")" = from-host
+test "$(cat < /dev/tcp/::1/"$2")" = from-host
+# A port that neither side has is refused.
+! (exec 3<> /dev/tcp/127.0.0.1/1) 2> /dev/null
 # A service on the guest's loopback only, as dev servers often bind.
 /run/kw-lower/bin/busybox nc -lk -s 127.0.0.1 -p "$1" -e sh -c 'read -r _; echo from-guest' &
 echo ready
 read -r _ || :`
-	cmd := guestCommand(t, state, home, "-c", script, "bash", strconv.Itoa(port))
+	cmd := guestCommand(t, state, home, "-c", script, "bash", strconv.Itoa(port), strconv.Itoa(hostPort))
 	cmd.Env = append(cmd.Env, "LANG=de_CH.UTF-8", "http_proxy=http://127.0.0.1:3128", "no_proxy=")
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -265,7 +287,7 @@ read -r _ || :`
 	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "ready\n" {
 		t.Fatalf("session: %q, %v", line, err)
 	}
-	// The guest reports its ports about once a second.
+	// The guest's ports are the host's within about a second.
 	var reply string
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
@@ -281,7 +303,7 @@ read -r _ || :`
 		}
 	}
 	if reply != "from-guest\n" {
-		t.Fatalf("forwarded port %d replied %q", port, reply)
+		t.Fatalf("the guest's port %d replied %q on the host", port, reply)
 	}
 	in.Close()
 	if err := cmd.Wait(); err != nil {
