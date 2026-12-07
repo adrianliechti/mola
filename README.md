@@ -70,7 +70,7 @@ printf 'hello\n' | ./mola -- tr a-z A-Z
 ./mola --home .
 ```
 
-Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
+Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`, and `--no-host-commands` to keep Debian from [running the host's commands](#run-the-hosts-commands). Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
 The home and drive mounts are virtio-fs shares that access files with the host account's permissions. Debian asks the host about a file again after a second, so a change that a host program makes shows up within that time, and it keeps what it has read of a file until the file's modification time or size changes. Directory listings skip protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
@@ -78,7 +78,7 @@ The home and drive mounts are virtio-fs shares that access files with the host a
 
 Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows).
 
-Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, and Debian image. Set `MOLA_HOME` to a different directory for a separate guest.
+Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, host command setting, and Debian image. Set `MOLA_HOME` to a different directory for a separate guest.
 
 | Setting | Purpose |
 | --- | --- |
@@ -105,13 +105,41 @@ For a server started in Debian on port 3000, open `http://localhost:3000/` on th
 - A container with a network of its own, such as one on Docker's default bridge inside Debian, keeps its own `localhost`. Its published ports (`-p`) are Debian's, and so the host's too. A container with `--network host` shares the host's `localhost` with Debian.
 - The host is also at `192.168.127.254` from Debian and from containers inside it, for anything that listens on the host's loopback.
 
+## Run the host's commands
+
+A command that Debian does not have runs on the host, if the host has it on its `PATH`. This works in Bash, in Bash scripts, and for a command given to `mola` itself. Debian's own commands always come first.
+
+```sh
+explorer.exe .                 # Windows: this directory in Explorer
+ipconfig.exe | grep IPv4       # a host program's output in a Debian pipe
+pbpaste | jq . | pbcopy        # macOS: format the clipboard's JSON
+mola-host docker ps            # the host's command by name, whatever Debian has
+```
+
+The host program is the command, as a Windows program is in WSL:
+
+- Its input, output, and error are the command's, so pipes and redirections work, and its exit status is the command's.
+- It starts in the host's directory for the current one: `/home/user/src` is `src` in the host home, and `/mnt/d/src` is `D:\src`. From a directory that the host does not have, such as `/tmp`, it starts in the shared home.
+- Arguments pass as they are. A relative path works because of the directory. An absolute Debian path, such as `/home/user/notes.txt`, is not a path of the host's.
+- It has the host's environment, as it was when the guest started, and not Debian's. To pass variables, name them in `MOLAENV`, separated by colons. The syntax is `WSLENV`'s: `/p` after a name translates a path to the host's, and `/l` a list of paths.
+- At a terminal on macOS and Linux, the host program has a terminal of its own, with the size, the keys, and Ctrl-C of yours. On Windows it runs with pipes and without a console: commands and pipelines work, and a program that needs a console to ask or to draw does not. A program with windows opens them as usual.
+- The host program ends when the command does: when you interrupt it, or when the session closes.
+
+```sh
+export MOLAENV=GOFLAGS:PROJECT/p:EXTRA_PATH/l
+```
+
+On Windows the `.exe` is optional: `notepad` finds `notepad.exe`, and `code` finds `code.cmd`. Only Bash looks on the host, and only for a name without a slash. Other shells and programs such as `make` do not, which also keeps a build from finding the host's compiler: use `mola-host` there. `mola-host COMMAND` runs the host's command even where Debian has one of that name.
+
+A program in Debian can run any program of the host's this way, as you. Debian already writes to your home, so this adds little, but `--no-host-commands` turns it off for a guest: Bash then reports such a command as not found, and there is no `mola-host`.
+
 ## Open files and links on the host
 
 `xdg-open` in Debian opens an `http`, `https`, or `mailto` link in the host's default application. It opens files and directories in the shared home and drives the same way, so `xdg-open .` shows the current directory in Finder or Explorer. `BROWSER` is set to `xdg-open` for programs that read it, such as Python's `webbrowser`. Files outside the shared directories and other kinds of links are refused.
 
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, `xdg-open`, and the host's commands. On macOS and Linux this also tests interactive Bash and a host command in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 
