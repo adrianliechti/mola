@@ -125,9 +125,18 @@ The host program is the command, as a Windows program is in WSL:
 - At a terminal on macOS and Linux, the host program has a terminal of its own, with the size, the keys, and Ctrl-C of yours. On Windows it runs with pipes and without a console: commands and pipelines work, and a program that needs a console to ask or to draw does not. A program with windows opens them as usual.
 - The host program ends when the command does: when you interrupt it, or when the session closes.
 
+For example, on Windows with the home `C:\Users\me` and drive `D:`:
+
 ```sh
-export MOLAENV=GOFLAGS:PROJECT/p:EXTRA_PATH/l
+export PROJECT=~/src/app EXTRA=~/bin:/mnt/d/tools
+cmd.exe /c echo %PROJECT%                     # %PROJECT%: the host does not have it
+MOLAENV=PROJECT cmd.exe /c echo %PROJECT%     # /home/user/src/app
+MOLAENV=PROJECT/p cmd.exe /c echo %PROJECT%   # C:\Users\me\src\app
+MOLAENV=EXTRA/l cmd.exe /c echo %EXTRA%       # C:\Users\me\bin;D:\tools
+export MOLAENV=GOFLAGS:PROJECT/p:EXTRA/l      # for every host command after it
 ```
+
+A variable must be exported, or set on the command's line, as `MOLAENV` is above. A path outside the shared directories stays as it is. `/u` leaves a variable out, as in WSL, where it is for the other direction, and `/w` changes nothing. A variable of `MOLAENV` replaces the host's of that name.
 
 On Windows the `.exe` is optional: `notepad` finds `notepad.exe`, and `code` finds `code.cmd`. Only Bash looks on the host, and only for a name without a slash. Other shells and programs such as `make` do not, which also keeps a build from finding the host's compiler: use `mola host` there. `mola host COMMAND` runs the host's command even where Debian has one of that name.
 
