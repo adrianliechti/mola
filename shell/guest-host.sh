@@ -1,8 +1,8 @@
 #!/bin/bash
-# mola: run a command of the host's as this one: with this command's input,
-# output and error, in the host's directory for this one, and with the host
-# program's exit status. Bash calls it for a command that Debian does not
-# have (command_not_found_handle).
+# mola host: run a command of the host's as this one: with this command's
+# input, output and error, in the host's directory for this one, and with
+# the host program's exit status. Bash calls it for a command that Debian
+# does not have (command_not_found_handle).
 if [[ ${1-} != --streams ]]; then
     fallback=no
     if [[ ${1-} == --not-found ]]; then
@@ -13,7 +13,7 @@ if [[ ${1-} != --streams ]]; then
         if [[ ${1-} == -- ]]; then
             shift
         elif [[ $# == 0 || $1 == -* ]]; then
-            echo "Usage: mola-host COMMAND [ARG...]" >&2
+            echo "Usage: mola host COMMAND [ARG...]" >&2
             exit 2
         fi
     fi
@@ -36,6 +36,9 @@ if [[ -t 0 ]]; then
         read -r rows cols < <(stty size) || rows=0 cols=0
     fi
 fi
+# The host's directory is that of the directory itself, which a link of
+# Debian's may lead to.
+cd -P . 2>/dev/null
 # The variables that MOLAENV names go to the host program, as WSLENV's do.
 env=()
 IFS=: read -ra specs <<< "${MOLAENV-}"
@@ -58,14 +61,14 @@ missing)
     if [[ $fallback == yes ]]; then
         echo "bash: $1: command not found" >&2
     else
-        echo "mola-host: $1: not found on the host" >&2
+        echo "mola: $1: not found on the host" >&2
     fi
     exit 127 ;;
 error\ *)
-    echo "mola-host: $1: ${reply#error }" >&2
+    echo "mola: $1: ${reply#error }" >&2
     exit 126 ;;
 *)
-    echo "mola-host: the host did not answer" >&2
+    echo "mola: the host did not answer" >&2
     exit 126 ;;
 esac
 

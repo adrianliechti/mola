@@ -20,7 +20,7 @@ import (
 )
 
 // A command that Debian does not have may be the host's: Bash in the guest
-// hands it to mola-host (command_not_found_handle), which asks the host to
+// hands it to mola host (command_not_found_handle), which asks the host to
 // run it. The host program has the host's environment and the host's path
 // of the guest's directory, and its input, output, error and exit status
 // are those of the guest's command, so that pipes and redirections of the
@@ -62,74 +62,87 @@ type hostRequest struct {
 	Args []string
 }
 
-// readHostRequest reads a request: fields that each end in a NUL byte.
-func readHostRequest(r *bufio.Reader) (hostRequest, error) {
+// fields reads a request of the guest's: fields that each end in a NUL
+// byte.
+type fields struct {
+	r    *bufio.Reader
+	size int
+}
+
+var errRequest = errors.New("invalid request")
+
+func (f *fields) text() (string, error) {
 	const limit = 4 << 20
-	size := 0
-	field := func() (string, error) {
-		s, err := r.ReadString(0)
-		if size += len(s); err != nil || size > limit {
-			return "", errors.New("invalid request")
-		}
-		return s[:len(s)-1], nil
+	s, err := f.r.ReadString(0)
+	if f.size += len(s); err != nil || f.size > limit {
+		return "", errRequest
 	}
-	number := func(max int) (int, error) {
-		s, err := field()
-		if err != nil {
-			return 0, err
-		}
-		n, err := strconv.Atoi(s)
-		if err != nil || n < 0 || n > max {
-			return 0, errors.New("invalid request")
-		}
-		return n, nil
+	return s[:len(s)-1], nil
+}
+
+func (f *fields) number(max int) (int, error) {
+	s, err := f.text()
+	if err != nil {
+		return 0, err
 	}
-	list := func() ([]string, error) {
-		n, err := number(1 << 16)
-		if err != nil {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > max {
+		return 0, errRequest
+	}
+	return n, nil
+}
+
+// list reads a count and as many fields.
+func (f *fields) list() ([]string, error) {
+	n, err := f.number(1 << 16)
+	if err != nil {
+		return nil, err
+	}
+	l := make([]string, n)
+	for i := range l {
+		if l[i], err = f.text(); err != nil {
 			return nil, err
 		}
-		l := make([]string, n)
-		for i := range l {
-			if l[i], err = field(); err != nil {
-				return nil, err
-			}
-		}
-		return l, nil
 	}
+	return l, nil
+}
+
+// readHostRequest reads a command for the host.
+func readHostRequest(r *bufio.Reader) (hostRequest, error) {
+	f := fields{r: r}
 	var req hostRequest
-	version, err := field()
+	version, err := f.text()
 	if err != nil || version != "1" {
-		return req, errors.New("invalid request")
+		return req, errRequest
 	}
-	if req.Dir, err = field(); err != nil {
+	if req.Dir, err = f.text(); err != nil {
 		return req, err
 	}
-	terminal, err := field()
+	terminal, err := f.text()
 	if err != nil {
 		return req, err
 	}
 	req.Terminal = terminal == "yes"
-	rows, err := number(1<<16 - 1)
+	rows, err := f.number(1<<16 - 1)
 	if err != nil {
 		return req, err
 	}
-	cols, err := number(1<<16 - 1)
+	cols, err := f.number(1<<16 - 1)
 	if err != nil {
 		return req, err
 	}
 	req.Rows, req.Cols = uint16(rows), uint16(cols)
-	if req.Term, err = field(); err != nil {
+	if req.Term, err = f.text(); err != nil {
 		return req, err
 	}
-	if req.Env, err = list(); err != nil {
+	if req.Env, err = f.list(); err != nil {
 		return req, err
 	}
-	if req.Args, err = list(); err != nil {
+	if req.Args, err = f.list(); err != nil {
 		return req, err
 	}
 	if len(req.Args) == 0 {
-		return req, errors.New("invalid request")
+		return req, errRequest
 	}
 	return req, nil
 }

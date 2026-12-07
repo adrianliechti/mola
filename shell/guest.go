@@ -38,7 +38,8 @@ const (
 	// The host serves these.
 	hostReadyPort = 2000 // open from the guest's start to its shutdown
 	hostOpenPort  = 2002 // xdg-open requests
-	hostExecPort  = 2003 // commands for the host (mola-host)
+	hostExecPort  = 2003 // commands for the host (mola host)
+	hostPathPort  = 2004 // paths to translate (mola path)
 )
 
 // The guest's kernel trusts a file's attributes for this long before it asks
@@ -205,6 +206,7 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 	certs, _ := roomette.HostCertificates()
 	files := map[string][]byte{
 		"kw/layer/usr/local/bin/":         nil,
+		"kw/layer/usr/local/bin/mola":     molaScript,
 		"kw/layer/usr/local/bin/xdg-open": []byte(xdgOpen),
 		"kw/layer/usr/local/sbin/":        nil,
 		"kw/layer/usr/local/sbin/kw-init": initScript,
@@ -215,8 +217,11 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 		"mola-rescue":                     []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
 	}
 	if !settings.DisableHost {
-		// With it, a session's Bash looks for a missing command on the host.
-		files["kw/layer/usr/local/bin/mola-host"] = hostCommandScript
+		// With it, mola host runs the host's commands, and a session's
+		// Bash looks for a missing command on the host.
+		files["kw/layer/usr/local/lib/"] = nil
+		files["kw/layer/usr/local/lib/mola/"] = nil
+		files["kw/layer/usr/local/lib/mola/host"] = hostCommandScript
 	}
 	var log bytes.Buffer
 	err = roomette.Run(ctx, roomette.Config{
@@ -274,7 +279,12 @@ func (g *guest) serve(ctx context.Context, services *sync.WaitGroup, mounts []ho
 		case <-ctx.Done():
 		}
 	})
+	paths, err := g.sockets.Listen(hostPathPort)
+	if err != nil {
+		return err
+	}
 	services.Go(func() { serveOpen(ctx, opener, mounts) })
+	services.Go(func() { servePaths(ctx, paths, mounts) })
 	if hostCommands {
 		commands, err := g.sockets.Listen(hostExecPort)
 		if err != nil {

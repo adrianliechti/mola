@@ -113,14 +113,14 @@ A command that Debian does not have runs on the host, if the host has it on its 
 explorer.exe .                 # Windows: this directory in Explorer
 ipconfig.exe | grep IPv4       # a host program's output in a Debian pipe
 pbpaste | jq . | pbcopy        # macOS: format the clipboard's JSON
-mola-host docker ps            # the host's command by name, whatever Debian has
+mola host docker ps            # the host's command by name, whatever Debian has
 ```
 
 The host program is the command, as a Windows program is in WSL:
 
 - Its input, output, and error are the command's, so pipes and redirections work, and its exit status is the command's.
 - It starts in the host's directory for the current one: `/home/user/src` is `src` in the host home, and `/mnt/d/src` is `D:\src`. From a directory that the host does not have, such as `/tmp`, it starts in the shared home.
-- Arguments pass as they are. A relative path works because of the directory. An absolute Debian path, such as `/home/user/notes.txt`, is not a path of the host's.
+- Arguments pass as they are. A relative path works because of the directory. An absolute Debian path, such as `/home/user/notes.txt`, is not a path of the host's: [`mola path`](#translate-paths) gives the host's.
 - It has the host's environment, as it was when the guest started, and not Debian's. To pass variables, name them in `MOLAENV`, separated by colons. The syntax is `WSLENV`'s: `/p` after a name translates a path to the host's, and `/l` a list of paths.
 - At a terminal on macOS and Linux, the host program has a terminal of its own, with the size, the keys, and Ctrl-C of yours. On Windows it runs with pipes and without a console: commands and pipelines work, and a program that needs a console to ask or to draw does not. A program with windows opens them as usual.
 - The host program ends when the command does: when you interrupt it, or when the session closes.
@@ -129,9 +129,22 @@ The host program is the command, as a Windows program is in WSL:
 export MOLAENV=GOFLAGS:PROJECT/p:EXTRA_PATH/l
 ```
 
-On Windows the `.exe` is optional: `notepad` finds `notepad.exe`, and `code` finds `code.cmd`. Only Bash looks on the host, and only for a name without a slash. Other shells and programs such as `make` do not, which also keeps a build from finding the host's compiler: use `mola-host` there. `mola-host COMMAND` runs the host's command even where Debian has one of that name.
+On Windows the `.exe` is optional: `notepad` finds `notepad.exe`, and `code` finds `code.cmd`. Only Bash looks on the host, and only for a name without a slash. Other shells and programs such as `make` do not, which also keeps a build from finding the host's compiler: use `mola host` there. `mola host COMMAND` runs the host's command even where Debian has one of that name.
 
-A program in Debian can run any program of the host's this way, as you. Debian already writes to your home, so this adds little, but `--no-host-commands` turns it off for a guest: Bash then reports such a command as not found, and there is no `mola-host`.
+A program in Debian can run any program of the host's this way, as you. Debian already writes to your home, so this adds little, but `--no-host-commands` turns it off for a guest: Bash then reports such a command as not found, and `mola host` refuses.
+
+### Translate paths
+
+`mola path` prints the host's path of a Debian path, and `mola path -g` Debian's path of a host path, as `wslpath` does in WSL. A path outside the shared directories has none.
+
+```sh
+mola path ~/src/app            # /Users/me/src/app, or C:\Users\me\src\app
+mola path -m .                 # Windows, with forward slashes: C:/Users/me/src
+mola path -g 'D:\data\in.csv'  # /mnt/d/data/in.csv
+notepad.exe "$(mola path ~/notes.txt)"
+```
+
+A relative path is made absolute first, and a link of Debian's is followed. With `-g`, a relative path stays relative, with Debian's slashes.
 
 ## Open files and links on the host
 

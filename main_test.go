@@ -496,14 +496,14 @@ mola-test-tool piped 2>/dev/null | tr a-z A-Z | head -n 1 | cut -c 1-12
 export FOO=bar DIR=$HOME/dir LIST=$PWD:/etc UNNAMED=x GUEST=x
 MOLAENV=FOO:DIR/p:LIST/l:GUEST/u:UNSET mola-test-tool env FOO DIR LIST UNNAMED GUEST 2>/dev/null | tail -n +2
 # A directory that the host does not have is the shared home there.
-(cd /tmp && mola-host mola-test-tool elsewhere 2>/dev/null)
+(cd /tmp && mola host mola-test-tool elsewhere 2>/dev/null)
 # A script of Bash's has the host's commands too.
 echo 'mola-test-tool script 2>/dev/null' > script.sh
 bash script.sh
 # What neither has is not found, as ever.
 no-such-command-anywhere
 echo "status $?"
-mola-host no-such-command-anywhere
+mola host no-such-command-anywhere
 echo "status $?"
 -no-such-command 2>&1
 # Debian's own commands are Debian's.
@@ -513,13 +513,26 @@ mola-test-tool write 3000000 | wc -c
 head -c 3000000 /dev/zero | mola-test-tool count 2>/dev/null | tail -n 1
 # The host program ends when the guest's command does. Windows has no
 # request to end for it, only an end.
-timeout 2 mola-host mola-test-tool wait 2>/dev/null | tail -n 1
+timeout 2 mola host mola-test-tool wait 2>/dev/null | tail -n 1
 echo "status ${PIPESTATUS[0]}"
 if [[ $1 != windows ]]; then
     for _ in {1..100}; do [[ -e 'asked to end' ]] && break; sleep 0.1; done
     [[ -e 'asked to end' ]] || echo "the host program was not asked to end"
-fi`
-	stdout, stderr, code := run(state, "-c", script, "bash", runtime.GOOS)
+fi
+# The host's paths of Debian's, and Debian's of the host's.
+mola path . ~ 'a file' /mnt/../home/user/x/
+mola path -m sub | tr -d '\\' | tail -c 14
+mola path -g "$(mola path .)" "$2" "$(mola path -m sub/file)" sub/file
+mola path /etc/hosts sub
+echo "status $?"
+# A link of Debian's leads to a directory that the host has.
+ln -s "$PWD" /tmp/link
+(cd /tmp/link && mola-test-tool link 2>/dev/null)
+mola path /tmp/link/file
+mola path 2>/dev/null
+echo "status $?"
+mola 2>&1 | head -n 1`
+	stdout, stderr, code := run(state, "-c", script, "bash", runtime.GOOS, hostHome)
 	wantOut := "status 7 error tool's error\n" +
 		fmt.Sprintf("tool in %s with %q\ninput %q\n", hostWork, []string{"stdin", "two words"}, "from the guest") +
 		strings.ToUpper(fmt.Sprintf("tool in %s", hostWork))[:12] + "\n" +
@@ -527,8 +540,15 @@ fi`
 		fmt.Sprintf("tool in %s with %q\n", hostHome, []string{"elsewhere"}) +
 		fmt.Sprintf("tool in %s with %q\n", hostWork, []string{"script"}) +
 		"status 127\nstatus 127\nbash: -no-such-command: command not found\n/usr/bin/ls\n/usr/bin/env\n" +
-		"3000000\nread 3000000\nWAITING\nstatus 124\n"
-	wantErr := "bash: no-such-command-anywhere: command not found\nmola-host: no-such-command-anywhere: not found on the host\n"
+		"3000000\nread 3000000\nWAITING\nstatus 124\n" +
+		hostWork + "\n" + hostHome + "\n" + filepath.Join(hostWork, "a file") + "\n" + filepath.Join(hostHome, "x") + "\n" +
+		"/work dir/sub\n" +
+		"/home/user/work dir\n/home/user\n/home/user/work dir/sub/file\nsub/file\n" +
+		filepath.Join(hostWork, "sub") + "\nstatus 1\n" +
+		fmt.Sprintf("tool in %s with %q\n", hostWork, []string{"link"}) +
+		filepath.Join(hostWork, "file") + "\nstatus 2\nUsage: mola host COMMAND [ARG...]\n"
+	wantErr := "bash: no-such-command-anywhere: command not found\nmola: no-such-command-anywhere: not found on the host\n" +
+		"mola: /etc/hosts: not in a directory shared with the host\n"
 	if code != 0 || stdout != wantOut || stderr != wantErr {
 		t.Errorf("host commands: exit %d\nstdout %q\n  want %q\nstderr %q\n  want %q", code, stdout, wantOut, stderr, wantErr)
 	}
@@ -540,10 +560,14 @@ fi`
 	if _, stderr, code = run(state, "--", "no-such-command-anywhere"); code != 127 || stderr != "bash: no-such-command-anywhere: command not found\n" {
 		t.Errorf("mola -- no-such-command-anywhere: exit %d, stderr %q", code, stderr)
 	}
-	// A guest that may not run the host's commands has none.
+	// A guest that may not run the host's commands has none, and the
+	// host's paths still.
 	stdout, stderr, code = run(filepath.Join(base, "state without"), "--no-host-commands", "-c",
-		hostToolName+"; echo \"status $?\"; type mola-host command_not_found_handle; echo \"status $?\"")
-	if code != 0 || stdout != "status 127\nstatus 1\n" || !strings.Contains(stderr, hostToolName+": command not found") {
+		hostToolName+"; echo \"status $?\"; declare -F command_not_found_handle; echo \"status $?\"; "+
+			"mola host "+hostToolName+"; echo \"status $?\"; mola path .")
+	if code != 0 || stdout != "status 127\nstatus 1\nstatus 126\n"+hostWork+"\n" ||
+		!strings.Contains(stderr, hostToolName+": command not found") ||
+		!strings.Contains(stderr, "mola: this guest does not run the host's commands") {
 		t.Errorf("--no-host-commands: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
