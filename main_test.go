@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -234,6 +235,15 @@ func TestHostIntegration(t *testing.T) {
 		}
 	}()
 	hostPort := onHost.Addr().(*net.TCPAddr).Port
+	// A UDP port for the guest that the host has free, below the ones that
+	// a system gives out itself: the ones from there on are not shared.
+	udpPort := 0
+	for p := 21000 + rand.IntN(5000); p < 32768 && udpPort == 0; p++ {
+		if c, err := net.ListenPacket("udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(p))); err == nil {
+			c.Close()
+			udpPort = p
+		}
+	}
 	const script = `set -eu
 test "$(hostname)" = mola
 # Debian lacks the host's locale, but keeps its character set.
@@ -262,9 +272,13 @@ test "$(cat < /dev/tcp/::1/"$2")" = from-host
 ! (exec 3<> /dev/tcp/127.0.0.1/1) 2> /dev/null
 # A service on the guest's loopback only, as dev servers often bind.
 /run/kw-lower/bin/busybox nc -lk -s 127.0.0.1 -p "$1" -e sh -c 'read -r _; echo from-guest' &
+# A UDP service at all addresses, which answers each datagram to its sender.
+perl -MIO::Socket::INET -e '
+    my $s = IO::Socket::INET->new(Proto => "udp", LocalPort => $ARGV[0]) or die "udp: $!";
+    while (defined $s->recv(my $m, 100)) { $s->send("udp-$m") }' "$3" &
 echo ready
 read -r _ || :`
-	cmd := guestCommand(t, state, home, "-c", script, "bash", strconv.Itoa(port), strconv.Itoa(hostPort))
+	cmd := guestCommand(t, state, home, "-c", script, "bash", strconv.Itoa(port), strconv.Itoa(hostPort), strconv.Itoa(udpPort))
 	cmd.Env = append(cmd.Env, "LANG=de_CH.UTF-8", "http_proxy=http://127.0.0.1:3128", "no_proxy=")
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -304,6 +318,23 @@ read -r _ || :`
 	}
 	if reply != "from-guest\n" {
 		t.Fatalf("the guest's port %d replied %q on the host", port, reply)
+	}
+	// UDP too, with the answer of the guest's service.
+	var answer string
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline) && answer == ""; time.Sleep(200 * time.Millisecond) {
+		c, err := net.Dial("udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(udpPort)))
+		if err != nil {
+			continue
+		}
+		c.SetDeadline(time.Now().Add(time.Second))
+		fmt.Fprint(c, "hello")
+		b := make([]byte, 100)
+		n, _ := c.Read(b)
+		c.Close()
+		answer = string(b[:n])
+	}
+	if answer != "udp-hello" {
+		t.Fatalf("the guest's UDP port %d replied %q on the host", udpPort, answer)
 	}
 	in.Close()
 	if err := cmd.Wait(); err != nil {
