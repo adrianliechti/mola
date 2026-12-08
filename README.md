@@ -132,6 +132,43 @@ For a server started in Debian on port 3000, open `http://localhost:3000/` on th
 
 `xdg-open` in Debian opens an `http`, `https`, or `mailto` link in the host's default application. It opens files and directories in the shared home and drives the same way, so `xdg-open .` shows the current directory in Finder or Explorer. `BROWSER` is set to `xdg-open` for programs that read it, such as Python's `webbrowser`. Files outside the shared directories and other kinds of links are refused.
 
+## Kubernetes
+
+[`examples/kubernetes/kube.sh`](examples/kubernetes/kube.sh) runs a Kubernetes cluster of one node in Debian, set up with kubeadm: containerd and runc, the kubelet, and the bridge plugin for the pods' network. Debian has no systemd here, so the script starts containerd and the kubelet itself, and the cluster runs for as long as the script does.
+
+kubeadm needs 2 CPUs and 1700 MB of memory, more than a small host's defaults may give the guest. Ask for them in the config file ([CPUs, memory, and disk](#cpus-memory-and-disk)), which every session of the guest reads, rather than with flags, which each session would need:
+
+```
+# ~/.mola/config
+cpus = 2
+memory = 4G
+```
+
+Then start the cluster from a checkout of mola in your home:
+
+```sh
+./mola -- examples/kubernetes/kube.sh up
+```
+
+The first `up` installs containerd 2 with runc from Docker's packages for Debian, as Kubernetes' documentation suggests (Debian's own containerd 1.7 lacks what kubeadm checks for), and kubeadm, the kubelet, kubectl, crictl and the CNI plugins from pkgs.k8s.io, Kubernetes 1.37 unless `KUBERNETES` names another minor release such as `v1.36`. It pulls the control plane's images, runs `kubeadm init`, lets the node run pods too, and writes `~/.kube/mola.conf`, which reaches the API server on the shared `localhost`: `kubectl` works with it in Debian and on the host alike. In another terminal, with kubectl on the host or in a second session of Debian:
+
+```sh
+export KUBECONFIG=~/.kube/mola.conf
+kubectl get nodes,pods -A
+kubectl apply -f examples/kubernetes/demo.yaml
+kubectl get pods
+kubectl exec cpu-hog -- cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat
+kubectl port-forward service/hello 8080:80
+```
+
+On a 4-core x86-64 host, with 2 CPUs and 4 GiB, the first `up` in a new guest took 103 s: 33 s for the packages, 25 s for the images and 40 s for `kubeadm init`, and the node was Ready then. CoreDNS and kube-proxy ran 9 s later, and the demo's web server 10 s after `kubectl apply`. Its `memory-hog` ended `OOMKilled` at its limit of 64 MiB, and its `cpu-hog`, which would take a whole CPU, got the fifth of one that its limit of `200m` allows: `cpu.max` was `20000 100000`, and it ran for 7.2 s in 36 s. Debian used 1 GiB of its memory for the cluster and the demo, and the host's process held 2.9 GiB. A later `up` had the cluster back in 26 to 45 s, and stopping it took 5 to 10 s.
+
+- Ctrl-C, or `examples/kubernetes/kube.sh down` in another session, stops the cluster: the kubelet, then the pods, then containerd. The guest shuts down after its last session as always, so closing the terminal of `up` stops the cluster too. To keep it in the background, run `./mola -- examples/kubernetes/kube.sh up > kube.log 2>&1 &`. The next `up` starts the same cluster again, and `kube.sh reset` removes it, with its images and settings, and keeps the packages.
+- The cluster's state lives on the data disk: etcd, the certificates and the kubelet's files where kubeadm puts them, and containerd's images and containers in `/data/kubernetes/containerd`, because containerd's overlay snapshotter cannot put its layers on the overlay that is Debian's root. containerd and the kubelet log to `/var/log/kubernetes`.
+- The kubelet uses the `cgroupfs` driver, as nothing runs systemd, and pods get Debian's cgroup2 controllers for memory, CPU, cpusets and processes. kubeadm warns that the `hugetlb` and `io` controllers are missing: huge pages and limits of disk I/O are not available.
+- kube-proxy runs in its default `iptables` mode, through Debian's `iptables-nft`. The pods' addresses (`10.244.0.0/16`) and the services' (`10.96.0.0/12`) are Debian's alone, so on the host `kubectl port-forward` reaches a service. Port 6443 must be free on the host, because a port that the host already serves is not opened for the guest.
+- Images are pulled through the session's proxy servers. The script adds the cluster's networks to `no_proxy`.
+
 ## Tests
 
 `go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other CPUs, one that joins with a higher disk limit, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
