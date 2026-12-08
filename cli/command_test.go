@@ -22,7 +22,12 @@ func TestGuestArguments(t *testing.T) {
 	if err != nil || o.dir != "/tmp" || !o.noDrives || !o.noHost || strings.Join(o.command, "|") != "/bin/bash|-c|echo \"$1\"|bash|--help" {
 		t.Fatalf("parse: %#v %v", o, err)
 	}
-	for _, args := range [][]string{{"-c"}, {"--cd", "relative"}, {"--home"}, {"--exec"}} {
+	o, err = parse([]string{"--cpus", "4", "--memory", "6G", "--disk", "256G", "true"})
+	if err != nil || o.cpus != 4 || o.memory != 6<<30 || o.disk != 256<<30 || strings.Join(o.command, "|") != "true" {
+		t.Fatalf("parse resources: %#v %v", o, err)
+	}
+	for _, args := range [][]string{{"-c"}, {"--cd", "relative"}, {"--home"}, {"--exec"},
+		{"--cpus"}, {"--cpus", "0"}, {"--cpus", "many"}, {"--memory", "6"}, {"--memory", "0G"}, {"--disk"}, {"--disk", "1T2"}} {
 		if _, err := parse(args); err == nil {
 			t.Errorf("accepted %v", args)
 		}

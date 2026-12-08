@@ -58,7 +58,7 @@ func debianVersion(ctx context.Context) (string, int, error) {
 }
 ```
 
-`Config.HomeDir` selects the host share, `Config.DisableDrives` leaves out the Windows drives, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default. If an embedding application starts the shared guest, that application process owns the guest. The standalone executable starts its guest in a separate background process.
+`Config.HomeDir` selects the host share, `Config.DisableDrives` leaves out the Windows drives, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. `Config.CPUs`, `Config.Memory`, and `Config.DiskSize` override the guest's resources, described below. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default. If an embedding application starts the shared guest, that application process owns the guest. The standalone executable starts its guest in a separate background process.
 
 ## Commands and storage
 
@@ -68,24 +68,47 @@ func debianVersion(ctx context.Context) (string, int, error) {
 printf 'hello\n' | ./mola -- tr a-z A-Z
 ./mola --cd /tmp
 ./mola --home .
+./mola --cpus 4 --memory 8G --disk 256G
 ```
 
-Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`, and `--no-host-commands` to keep Debian from [running the host's commands](#run-the-hosts-commands). Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
+Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`, and `--no-host-commands` to keep Debian from [running the host's commands](#run-the-hosts-commands). Use `--cpus`, `--memory`, and `--disk` to size the guest. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
 The home and drive mounts are virtio-fs shares that access files with the host account's permissions. Debian asks the host about a file again after a second, so a change that a host program makes shows up within that time, and it keeps what it has read of a file until the file's modification time or size changes. Directory listings skip protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
 `flock` and `fcntl` record locks work in the mounts, so SQLite databases and lock files there behave as on a Linux disk. The locks coordinate guest processes only, and host programs do not see them. FIFOs and Unix sockets also work. Data passes through the guest kernel, so a host program cannot connect to them. While the guest runs, the host shows an empty file in place of each FIFO or socket. Mola removes these files when the guest shuts down. Files in the mounts belong to the Debian user. One that `root` creates, or that `chown` gives to another user, keeps that owner until the guest shuts down, because the host stores none.
 
-Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows).
+Debian files outside the mounted home and temporary filesystems persist on a disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows). It is a sparse file, which takes the host's space for what Debian keeps there, and a file deleted in Debian gives its space back at once. At each start the disk grows, in steps of 4 GiB, to what it holds and what the host's drive has free, up to 128 GiB (`--disk`, below), so that Debian finds its disk full before the host's drive is. It never shrinks. Growing a disk takes a fraction of a second at that start, for Debian to grow its file system, and a few MiB on the host. A disk of an earlier version, 4 GiB, grows too. On a drive without sparse files, such as exFAT or HFS+, the disk stays at 4 GiB.
 
-Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, host command setting, and Debian image. Set `MOLA_HOME` to a different directory for a separate guest.
+To start Debian over from the image, run `sudo kw-overlay discard debian` and exit every session. The next start sets the changes aside in `/data/distros/debian/discarded-TIME`, and deleting that directory gives its space back to the host. Deleting `data.ext4` while no session runs starts over with an empty disk.
+
+Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, host command setting, Debian image, CPUs, and memory. Set `MOLA_HOME` to a different directory for a separate guest.
 
 | Setting | Purpose |
 | --- | --- |
 | `MOLA_HOME` | Override the default `.mola` directory in your user profile for the writable guest disk and session state. |
+| `MOLA_CPUS` | The guest's CPUs, from 1 to 16. |
+| `MOLA_MEMORY` | The guest's memory, such as `8G`, from 64 MiB to 128 GiB. |
+| `MOLA_DISK` | The most that the disk grows to, such as `256G`, at least 4 GiB. |
 | `ROOMETTE_DISTRO` | Use an existing compatible image: a `debian.erofs.zst` as `build.sh` makes it, or an uncompressed `debian.erofs`. |
 | `ROOMETTE_KERNEL` | Override the embedded kernel bundle. |
 | `ROOMETTE_DIR` | Load the kernel from a Roomette checkout's `bundle/roomette.wasm`. |
+
+## CPUs, memory, and disk
+
+The guest has half of the host's logical processors, at least 1 and at most 8, and half of the host's memory, at least 2 GiB and at most 8 GiB. On Windows it has a quarter of the memory. Debian's programs run on all of its CPUs at once, on ARM64 and x86-64 hosts alike, but each CPU translates the code that it runs for itself, and the guest's kernel keeps its CPUs in step, so the same work takes more of the host on more CPUs. On a 4-core x86-64 host, a guest with 4 CPUs ran its first command 1.25 s after `mola` started instead of 0.85 s with one, and held 390 MiB of the host's memory when idle instead of 290 MiB, and 700 MiB instead of 380 MiB after `xz -T0` and 64 `gzip` pipelines through `xargs -P`. That work took from 6 % more processor time, for the pipelines, to 50 % more, for `xz`, and half as long when the host had processors to spare. Half of the processors leaves the rest to the host's own programs, and on Apple silicon is about its performance cores.
+
+Only the memory that Debian uses takes the host's, and what it frees goes back within seconds. The kernel's record of every page stays, about 2 % of the guest's memory: with 4 CPUs, a guest of 3 GiB held 370 MiB when idle, one of 8 GiB 490 MiB, and one of 32 GiB 860 MiB. On Windows, all of the guest's memory counts against what the system can commit, its memory and page file, from the start, used or not, which is why the guest has less of it there.
+
+Set `--cpus`, `--memory`, and `--disk` for one guest, `MOLA_CPUS`, `MOLA_MEMORY`, and `MOLA_DISK` for every guest that a shell starts, or keep them in a file `config` in the state directory (`~/.mola/config`, or `%USERPROFILE%\.mola\config`), one setting a line. The disk's setting is the most that it grows to. A flag comes before a variable, and a variable before the file. Sizes take K, M, G, or T, for KiB, MiB, GiB, or TiB.
+
+```
+# ~/.mola/config
+cpus = 4
+memory = 8G
+disk = 256G
+```
+
+A guest keeps its CPUs and memory until its last session exits. A session that asks for others fails, and says how they differ. A session that lets the disk grow more joins the guest: the disk grows at once, the session says so, and Debian sees the new size from its next start. A lower limit changes nothing, as the disk does not shrink.
 
 ## One localhost
 
@@ -159,9 +182,46 @@ A relative path is made absolute first, and a link of Debian's is followed. With
 
 `xdg-open` in Debian opens an `http`, `https`, or `mailto` link in the host's default application. It opens files and directories in the shared home and drives the same way, so `xdg-open .` shows the current directory in Finder or Explorer. `BROWSER` is set to `xdg-open` for programs that read it, such as Python's `webbrowser`. Files outside the shared directories and other kinds of links are refused.
 
+## Kubernetes
+
+[`examples/kubernetes/kube.sh`](examples/kubernetes/kube.sh) runs a Kubernetes cluster of one node in Debian, set up with kubeadm: containerd and runc, the kubelet, and the bridge plugin for the pods' network. Debian has no systemd here, so the script starts containerd and the kubelet itself, and the cluster runs for as long as the script does.
+
+kubeadm needs 2 CPUs and 1700 MB of memory, more than a small host's defaults may give the guest. Ask for them in the config file ([CPUs, memory, and disk](#cpus-memory-and-disk)), which every session of the guest reads, rather than with flags, which each session would need:
+
+```
+# ~/.mola/config
+cpus = 2
+memory = 4G
+```
+
+Then start the cluster from a checkout of mola in your home:
+
+```sh
+./mola -- examples/kubernetes/kube.sh up
+```
+
+The first `up` installs containerd 2 with runc from Docker's packages for Debian, as Kubernetes' documentation suggests (Debian's own containerd 1.7 lacks what kubeadm checks for), and kubeadm, the kubelet, kubectl, crictl and the CNI plugins from pkgs.k8s.io, Kubernetes 1.37 unless `KUBERNETES` names another minor release such as `v1.36`. It pulls the control plane's images, runs `kubeadm init`, lets the node run pods too, and writes `~/.kube/mola.conf`, which reaches the API server on the shared `localhost`: `kubectl` works with it in Debian and on the host alike. In another terminal, with kubectl on the host or in a second session of Debian:
+
+```sh
+export KUBECONFIG=~/.kube/mola.conf
+kubectl get nodes,pods -A
+kubectl apply -f examples/kubernetes/demo.yaml
+kubectl get pods
+kubectl exec cpu-hog -- cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat
+kubectl port-forward service/hello 8080:80
+```
+
+On a 4-core x86-64 host, with 2 CPUs and 4 GiB, the first `up` in a new guest took 103 s: 33 s for the packages, 25 s for the images and 40 s for `kubeadm init`, and the node was Ready then. CoreDNS and kube-proxy ran 9 s later, and the demo's web server 10 s after `kubectl apply`. Its `memory-hog` ended `OOMKilled` at its limit of 64 MiB, and its `cpu-hog`, which would take a whole CPU, got the fifth of one that its limit of `200m` allows: `cpu.max` was `20000 100000`, and it ran for 7.2 s in 36 s. Debian used 1 GiB of its memory for the cluster and the demo, and the host's process held 2.9 GiB. A later `up` had the cluster back in 26 to 45 s, and stopping it took 5 to 10 s.
+
+- Ctrl-C, or `examples/kubernetes/kube.sh down` in another session, stops the cluster: the kubelet, then the pods, then containerd. The guest shuts down after its last session as always, so closing the terminal of `up` stops the cluster too. To keep it in the background, run `./mola -- examples/kubernetes/kube.sh up > kube.log 2>&1 &`. The next `up` starts the same cluster again, and `kube.sh reset` removes it, with its images and settings, and keeps the packages.
+- The cluster's state lives on the data disk: etcd, the certificates and the kubelet's files where kubeadm puts them, and containerd's images and containers in `/data/kubernetes/containerd`, because containerd's overlay snapshotter cannot put its layers on the overlay that is Debian's root. containerd and the kubelet log to `/var/log/kubernetes`.
+- The kubelet uses the `cgroupfs` driver, as nothing runs systemd, and pods get Debian's cgroup2 controllers for memory, CPU, cpusets and processes. kubeadm warns that the `hugetlb` and `io` controllers are missing: huge pages and limits of disk I/O are not available.
+- kube-proxy runs in its default `iptables` mode, through Debian's `iptables-nft`. The pods' addresses (`10.244.0.0/16`) and the services' (`10.96.0.0/12`) are Debian's alone, so on the host `kubectl port-forward` reaches a service. Port 6443 must be free on the host, because a port that the host already serves is not opened for the guest.
+- Images are pulled through the session's proxy servers. The script adds the cluster's networks to `no_proxy`.
+
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, `xdg-open`, and the host's commands. On macOS and Linux this also tests interactive Bash and a host command in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other CPUs, one that joins with a higher disk limit, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, `xdg-open`, and the host's commands. On macOS and Linux this also tests interactive Bash and a host command in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 

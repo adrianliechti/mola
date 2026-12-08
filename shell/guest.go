@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/mola/internal/hostfs"
+	"github.com/adrianliechti/mola/internal/size"
 	"github.com/adrianliechti/roomette"
 	"github.com/adrianliechti/roomette/vsock"
 )
@@ -54,11 +55,16 @@ type guestSettings struct {
 	DisableHost bool
 	Distro      string
 	Kernel      string
+	resources
 }
 
 func guestSettingsFor(cfg Config) (guestSettings, error) {
+	res, err := resourcesFor(cfg, cfg.StateDir)
+	if err != nil {
+		return guestSettings{}, err
+	}
 	g := guestSettings{Home: cfg.HomeDir, DisableDrives: runtime.GOOS == "windows" && cfg.DisableDrives,
-		DisableHost: cfg.DisableHostCommands, Distro: os.Getenv("ROOMETTE_DISTRO"), Kernel: os.Getenv("ROOMETTE_KERNEL")}
+		DisableHost: cfg.DisableHostCommands, Distro: os.Getenv("ROOMETTE_DISTRO"), Kernel: os.Getenv("ROOMETTE_KERNEL"), resources: res}
 	if dir := os.Getenv("ROOMETTE_DIR"); g.Kernel == "" && dir != "" {
 		g.Kernel = filepath.Join(dir, "bundle", "roomette.wasm")
 	}
@@ -75,8 +81,42 @@ func guestSettingsFor(cfg Config) (guestSettings, error) {
 }
 
 func (g guestSettings) identity() [sha256.Size]byte {
-	settings := fmt.Sprintf("%s\x00%t\x00%t\x00%s\x00%s", g.Home, g.DisableDrives, g.DisableHost, g.Distro, g.Kernel)
+	// Not the disk's limit, which a session may change for the next start
+	// (guest.growDisk).
+	settings := fmt.Sprintf("%s\x00%t\x00%t\x00%s\x00%s\x00%d\x00%d", g.Home, g.DisableDrives, g.DisableHost, g.Distro, g.Kernel,
+		g.CPUs, g.Memory)
 	return sha256.Sum256([]byte(settings))
+}
+
+// mismatch is the error for a session that asks for other settings than
+// the running guest's, g's.
+func (g guestSettings) mismatch(want guestSettings) error {
+	var diff []string
+	if g.Home != want.Home {
+		diff = append(diff, fmt.Sprintf("the home %s, not %s", g.Home, want.Home))
+	}
+	if g.DisableDrives != want.DisableDrives {
+		diff = append(diff, map[bool]string{false: "the drives mounted", true: "no drives mounted"}[g.DisableDrives])
+	}
+	if g.DisableHost != want.DisableHost {
+		diff = append(diff, map[bool]string{false: "the host's commands run", true: "no host commands"}[g.DisableHost])
+	}
+	if g.Distro != want.Distro || g.Kernel != want.Kernel {
+		diff = append(diff, "another Debian image or kernel")
+	}
+	if g.CPUs != want.CPUs {
+		diff = append(diff, fmt.Sprintf("%d CPUs, not %d", g.CPUs, want.CPUs))
+	}
+	if g.Memory != want.Memory {
+		diff = append(diff, fmt.Sprintf("%s of memory, not %s", size.Format(g.Memory), size.Format(want.Memory)))
+	}
+	what := "other settings"
+	// A session of another version of mola may differ in none of these.
+	if len(diff) > 0 {
+		what += ": " + strings.Join(diff, "; ")
+	}
+	return fmt.Errorf("the running Debian guest has %s. It keeps them until its last session exits. "+
+		"Match them, or set MOLA_HOME to another directory for a separate guest", what)
 }
 
 type guest struct {
@@ -89,6 +129,12 @@ type guest struct {
 	stop chan struct{}
 	done chan struct{}
 	err  error
+
+	// disk is the data disk's file, which grows while diskMu is held, to
+	// diskLimit at the latest.
+	disk      string
+	diskMu    sync.Mutex
+	diskLimit int64
 }
 
 // startGuest boots Debian with the shares, which it closes when the guest
@@ -96,7 +142,8 @@ type guest struct {
 func startGuest(ctx context.Context, state string, settings guestSettings, shares []*hostfs.Share) *guest {
 	ctx, cancel := context.WithCancelCause(ctx)
 	g := &guest{ctx: ctx, cancel: cancel, sockets: vsock.New(), ready: make(chan struct{}),
-		stop: make(chan struct{}), done: make(chan struct{})}
+		stop: make(chan struct{}), done: make(chan struct{}),
+		disk: filepath.Join(state, "data.ext4"), diskLimit: settings.Disk}
 	go func() {
 		g.err = g.run(state, settings, shares)
 		cause := g.err
@@ -107,6 +154,22 @@ func startGuest(ctx context.Context, state string, settings guestSettings, share
 		close(g.done)
 	}()
 	return g
+}
+
+// growDisk grows the data disk to limit, for a session that asks for a
+// larger one than the guest started with. The guest sees the disk's new
+// size from its next start, whatever limit that has, as a disk does not
+// shrink. growDisk returns the new size, or 0 if the disk did not grow.
+func (g *guest) growDisk(limit int64) int64 {
+	g.diskMu.Lock()
+	defer g.diskMu.Unlock()
+	// A guest that has yet to make its disk makes it this large.
+	g.diskLimit = max(g.diskLimit, limit)
+	size, err := growDisk(g.disk, limit)
+	if err != nil {
+		return 0
+	}
+	return size
 }
 
 // shutdown stops the guest and waits for it. It is called once.
@@ -153,11 +216,13 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 	if err != nil {
 		return err
 	}
-	data, err := dataDisk(state, kernel)
+	g.diskMu.Lock()
+	err = dataDisk(g.disk, kernel, g.diskLimit)
+	g.diskMu.Unlock()
 	if err != nil {
 		return err
 	}
-	dataFile, err := os.OpenFile(data, os.O_RDWR, 0)
+	dataFile, err := os.OpenFile(g.disk, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
@@ -226,6 +291,8 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 	var log bytes.Buffer
 	err = roomette.Run(ctx, roomette.Config{
 		Kernel:       kernel,
+		CPUs:         settings.CPUs,
+		Memory:       settings.Memory,
 		Network:      network,
 		Loopback:     true,
 		Certificates: certs,

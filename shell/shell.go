@@ -38,6 +38,18 @@ type Config struct {
 	// default is MOLA_HOME or, when unset, .mola under the host user's home.
 	StateDir string
 
+	// CPUs is the guest's processors, from 1 to 16. Memory is the guest's
+	// memory in bytes, from 64 MiB to 128 GiB. DiskSize is the most that
+	// the persistent disk grows to, at least 4 GiB. Zero takes the setting
+	// from MOLA_CPUS, MOLA_MEMORY or MOLA_DISK, else from the config file
+	// in the state directory, else the default. A running guest keeps its
+	// CPUs and memory, and a session that asks for others fails. A session
+	// that lets the disk grow more joins, and the disk grows for the
+	// guest's next start.
+	CPUs     int
+	Memory   int64
+	DiskSize int64
+
 	// Stdin, Stdout, and Stderr carry guest I/O. A nil input supplies EOF,
 	// and nil outputs discard their stream. Pass terminal files for stdin
 	// and stdout to enable interactive Bash, job control, and resizing.

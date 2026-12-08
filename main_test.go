@@ -314,6 +314,71 @@ exit 29`, "second-ready")
 	}
 }
 
+// A session that asks for other CPUs or memory than the running guest has
+// fails and says how they differ. One that asks for the same joins it.
+func TestOtherSettings(t *testing.T) {
+	state, home := t.TempDir(), t.TempDir()
+	first := guestCommand(t, state, home, "--cpus", "2", "--memory", "1G", "--disk", "4G", "-c", "nproc; read -r _ || :")
+	first.Stderr = os.Stderr
+	in, err := first.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := first.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if first.ProcessState == nil {
+			first.Process.Kill()
+			first.Wait()
+		}
+	}()
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "2\n" {
+		t.Fatalf("first session: %q, %v", line, err)
+	}
+	other, err := guestCommand(t, state, home, "--cpus", "3", "--memory", "1G", "--", "true").CombinedOutput()
+	if want := "has other settings: 2 CPUs, not 3. It keeps them"; !bytes.Contains(other, []byte(want)) {
+		t.Errorf("session with other CPUs: %v: %q, want %q", err, other, want)
+	}
+	same, err := guestCommand(t, state, home, "--memory", "1024M", "--cpus", "2", "--disk", "4096M", "--", "nproc").CombinedOutput()
+	if err != nil || string(same) != "2\n" {
+		t.Errorf("session with the same settings: %v: %q", err, same)
+	}
+	// A session that lets the disk grow more joins, and the disk grows for
+	// the guest's next start, where the host has the space.
+	var stdout, stderr bytes.Buffer
+	join := guestCommand(t, state, home, "--memory", "1G", "--cpus", "2", "--disk", "8G", "--", "nproc")
+	join.Stdout, join.Stderr = &stdout, &stderr
+	err = join.Run()
+	grew := stderr.String() == "mola: the disk grew to 8 GiB, which Debian sees from its next start\n"
+	if err != nil || stdout.String() != "2\n" || !grew && stderr.Len() > 0 {
+		t.Errorf("session with another disk limit: %v: %q, %q", err, stdout.String(), stderr.String())
+	}
+	in.Close()
+	if err := first.Wait(); err != nil {
+		t.Fatalf("first session: %v", err)
+	}
+	disk := int64(4 << 30)
+	if grew {
+		disk = 8 << 30
+	} else {
+		t.Log("the host has no room for the disk to grow")
+	}
+	if info, err := os.Stat(filepath.Join(state, "data.ext4")); err != nil || info.Size() != disk {
+		t.Fatalf("disk after the sessions: %v, want %d bytes", err, disk)
+	}
+	// The disk does not shrink to a lower limit.
+	next, err := guestCommand(t, state, home, "--memory", "1G", "--disk", "4G", "-c",
+		"echo $(($(cat /sys/block/vdb/size) * 512))").Output()
+	if err != nil || strings.TrimSpace(string(next)) != strconv.FormatInt(disk, 10) {
+		t.Errorf("the next guest's disk: %v: %q, want %d bytes", err, next, disk)
+	}
+}
+
 func TestHostIntegration(t *testing.T) {
 	state, home := t.TempDir(), t.TempDir()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

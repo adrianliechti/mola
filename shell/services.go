@@ -19,7 +19,10 @@ type windowSize struct {
 }
 
 type sessionRequest struct {
-	Guest    [32]byte
+	Guest [32]byte
+	// Settings are those that Guest is the identity of, for the error
+	// that says how they differ from the running guest's.
+	Settings guestSettings
 	Dir      []byte
 	Term     string
 	Terminal bool
