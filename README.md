@@ -68,16 +68,16 @@ func debianVersion(ctx context.Context) (string, int, error) {
 printf 'hello\n' | ./mola -- tr a-z A-Z
 ./mola --cd /tmp
 ./mola --home .
-./mola --cpus 4 --memory 8G
+./mola --cpus 4 --memory 8G --disk 256G
 ```
 
-Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Use `--cpus` and `--memory` to size the guest. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
+Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Use `--cpus`, `--memory`, and `--disk` to size the guest. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
 The home and drive mounts are virtio-fs shares that access files with the host account's permissions. Debian asks the host about a file again after a second, so a change that a host program makes shows up within that time, and it keeps what it has read of a file until the file's modification time or size changes. Directory listings skip protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
 `flock` and `fcntl` record locks work in the mounts, so SQLite databases and lock files there behave as on a Linux disk. The locks coordinate guest processes only, and host programs do not see them. FIFOs and Unix sockets also work. Data passes through the guest kernel, so a host program cannot connect to them. While the guest runs, the host shows an empty file in place of each FIFO or socket. Mola removes these files when the guest shuts down. Files in the mounts belong to the Debian user. One that `root` creates, or that `chown` gives to another user, keeps that owner until the guest shuts down, because the host stores none.
 
-Debian files outside the mounted home and temporary filesystems persist on a disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows). It is a sparse file, which takes the host's space for what Debian keeps there, and a file deleted in Debian gives its space back at once. At each start the disk grows, in steps of 4 GiB, to what it holds and what the host's drive has free, up to 128 GiB (`MOLA_DISK`, below), so that Debian finds its disk full before the host's drive is. It never shrinks. Growing a disk takes a fraction of a second at that start, for Debian to grow its file system, and a few MiB on the host. A disk of an earlier version, 4 GiB, grows too. On a drive without sparse files, such as exFAT or HFS+, the disk stays at 4 GiB.
+Debian files outside the mounted home and temporary filesystems persist on a disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows). It is a sparse file, which takes the host's space for what Debian keeps there, and a file deleted in Debian gives its space back at once. At each start the disk grows, in steps of 4 GiB, to what it holds and what the host's drive has free, up to 128 GiB (`--disk`, below), so that Debian finds its disk full before the host's drive is. It never shrinks. Growing a disk takes a fraction of a second at that start, for Debian to grow its file system, and a few MiB on the host. A disk of an earlier version, 4 GiB, grows too. On a drive without sparse files, such as exFAT or HFS+, the disk stays at 4 GiB.
 
 To start Debian over from the image, run `sudo kw-overlay discard debian` and exit every session. The next start sets the changes aside in `/data/distros/debian/discarded-TIME`, and deleting that directory gives its space back to the host. Deleting `data.ext4` while no session runs starts over with an empty disk.
 
@@ -93,13 +93,13 @@ Run `mola` in two terminals to open two shells in the same Debian guest. They se
 | `ROOMETTE_KERNEL` | Override the embedded kernel bundle. |
 | `ROOMETTE_DIR` | Load the kernel from a Roomette checkout's `bundle/roomette.wasm`. |
 
-## CPUs and memory
+## CPUs, memory, and disk
 
 The guest has half of the host's logical processors, at least 1 and at most 8, and half of the host's memory, at least 2 GiB and at most 8 GiB. On Windows it has a quarter of the memory. Debian's programs run on all of its CPUs at once, on ARM64 and x86-64 hosts alike, but each CPU translates the code that it runs for itself, and the guest's kernel keeps its CPUs in step, so the same work takes more of the host on more CPUs. On a 4-core x86-64 host, a guest with 4 CPUs ran its first command 1.25 s after `mola` started instead of 0.85 s with one, and held 390 MiB of the host's memory when idle instead of 290 MiB, and 700 MiB instead of 380 MiB after `xz -T0` and 64 `gzip` pipelines through `xargs -P`. That work took from 6 % more processor time, for the pipelines, to 50 % more, for `xz`, and half as long when the host had processors to spare. Half of the processors leaves the rest to the host's own programs, and on Apple silicon is about its performance cores.
 
 Only the memory that Debian uses takes the host's, and what it frees goes back within seconds. The kernel's record of every page stays, about 2 % of the guest's memory: with 4 CPUs, a guest of 3 GiB held 370 MiB when idle, one of 8 GiB 490 MiB, and one of 32 GiB 860 MiB. On Windows, all of the guest's memory counts against what the system can commit, its memory and page file, from the start, used or not, which is why the guest has less of it there.
 
-Set `--cpus` and `--memory` for one guest, `MOLA_CPUS` and `MOLA_MEMORY` for every guest that a shell starts, or keep them in a file `config` in the state directory (`~/.mola/config`, or `%USERPROFILE%\.mola\config`), one setting a line. `disk` there, or `MOLA_DISK`, is the most that the disk grows to. A flag comes before a variable, and a variable before the file. Sizes take K, M, G, or T, for KiB, MiB, GiB, or TiB.
+Set `--cpus`, `--memory`, and `--disk` for one guest, `MOLA_CPUS`, `MOLA_MEMORY`, and `MOLA_DISK` for every guest that a shell starts, or keep them in a file `config` in the state directory (`~/.mola/config`, or `%USERPROFILE%\.mola\config`), one setting a line. The disk's setting is the most that it grows to. A flag comes before a variable, and a variable before the file. Sizes take K, M, G, or T, for KiB, MiB, GiB, or TiB.
 
 ```
 # ~/.mola/config
