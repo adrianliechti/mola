@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/mola/internal/hostfs"
+	"github.com/adrianliechti/mola/internal/size"
 	"github.com/adrianliechti/mola/internal/worker"
 	"github.com/gofrs/flock"
 	"golang.org/x/crypto/ssh"
@@ -392,6 +393,18 @@ func (s *workerServer) handle(conn net.Conn) {
 		err = s.settings.mismatch(req.Settings)
 	default:
 		_ = conn.SetDeadline(time.Time{})
+		// A session may let the disk grow larger than the guest's settings
+		// do. It grows now, and the guest sees that from its next start.
+		if req.Settings.Disk > s.settings.Disk {
+			if n := s.guest.growDisk(req.Settings.Disk); n > 0 {
+				eol := "\n"
+				if req.Terminal {
+					eol = "\r\n"
+				}
+				_, _ = fmt.Fprintf(ch.Stderr(), "mola: the disk grew to %s, which Debian sees from its next start%s",
+					size.Format(n), eol)
+			}
+		}
 		// The request is the first value on stdin. Preserve any input
 		// bytes that the decoder read along with it.
 		in := io.MultiReader(decoder.Buffered(), ch)

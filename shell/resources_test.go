@@ -109,7 +109,6 @@ func TestGuestIdentity(t *testing.T) {
 		"kernel": func(g *guestSettings) { g.Kernel = "/tmp/roomette.wasm" },
 		"cpus":   func(g *guestSettings) { g.CPUs = 4 },
 		"memory": func(g *guestSettings) { g.Memory = 8 << 30 },
-		"disk":   func(g *guestSettings) { g.Disk = 64 << 30 },
 	} {
 		g := base
 		change(&g)
@@ -121,7 +120,13 @@ func TestGuestIdentity(t *testing.T) {
 	if base.identity() != base.identity() {
 		t.Error("identity changes")
 	}
-	want := base
+	// A session may let the disk grow more, or less, than the running guest.
+	disk := base
+	disk.Disk = 256 << 30
+	if disk.identity() != base.identity() {
+		t.Error("the disk's limit changes the identity")
+	}
+	want := disk
 	want.CPUs, want.Memory = 4, 8<<30
 	err := base.mismatch(want)
 	if err == nil || !strings.Contains(err.Error(), "has other settings: 2 CPUs, not 4; 4 GiB of memory, not 8 GiB.") {

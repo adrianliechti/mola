@@ -38,7 +38,9 @@ type Config struct {
 	// the persistent disk grows to, at least 4 GiB. Zero takes the setting
 	// from MOLA_CPUS, MOLA_MEMORY or MOLA_DISK, else from the config file
 	// in the state directory, else the default. A running guest keeps its
-	// settings, and a session that asks for others fails.
+	// CPUs and memory, and a session that asks for others fails. A session
+	// that lets the disk grow more joins, and the disk grows for the
+	// guest's next start.
 	CPUs     int
 	Memory   int64
 	DiskSize int64

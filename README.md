@@ -81,7 +81,7 @@ Debian files outside the mounted home and temporary filesystems persist on a dis
 
 To start Debian over from the image, run `sudo kw-overlay discard debian` and exit every session. The next start sets the changes aside in `/data/distros/debian/discarded-TIME`, and deleting that directory gives its space back to the host. Deleting `data.ext4` while no session runs starts over with an empty disk.
 
-Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, Debian image, CPUs, memory, and disk limit. Set `MOLA_HOME` to a different directory for a separate guest.
+Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, Debian image, CPUs, and memory. Set `MOLA_HOME` to a different directory for a separate guest.
 
 | Setting | Purpose |
 | --- | --- |
@@ -108,7 +108,7 @@ memory = 8G
 disk = 256G
 ```
 
-A guest keeps its settings until its last session exits. A session that asks for others fails, and says how they differ.
+A guest keeps its CPUs and memory until its last session exits. A session that asks for others fails, and says how they differ. A session that lets the disk grow more joins the guest: the disk grows at once, the session says so, and Debian sees the new size from its next start. A lower limit changes nothing, as the disk does not shrink.
 
 ## One localhost
 
@@ -134,7 +134,7 @@ For a server started in Debian on port 3000, open `http://localhost:3000/` on th
 
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other settings, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other CPUs, one that joins with a higher disk limit, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 

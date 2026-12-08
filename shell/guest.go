@@ -77,8 +77,10 @@ func guestSettingsFor(cfg Config) (guestSettings, error) {
 }
 
 func (g guestSettings) identity() [sha256.Size]byte {
-	settings := fmt.Sprintf("%s\x00%t\x00%s\x00%s\x00%d\x00%d\x00%d", g.Home, g.DisableDrives, g.Distro, g.Kernel,
-		g.CPUs, g.Memory, g.Disk)
+	// Not the disk's limit, which a session may change for the next start
+	// (guest.growDisk).
+	settings := fmt.Sprintf("%s\x00%t\x00%s\x00%s\x00%d\x00%d", g.Home, g.DisableDrives, g.Distro, g.Kernel,
+		g.CPUs, g.Memory)
 	return sha256.Sum256([]byte(settings))
 }
 
@@ -101,9 +103,6 @@ func (g guestSettings) mismatch(want guestSettings) error {
 	if g.Memory != want.Memory {
 		diff = append(diff, fmt.Sprintf("%s of memory, not %s", size.Format(g.Memory), size.Format(want.Memory)))
 	}
-	if g.Disk != want.Disk {
-		diff = append(diff, fmt.Sprintf("a disk that grows to %s, not %s", size.Format(g.Disk), size.Format(want.Disk)))
-	}
 	what := "other settings"
 	// A session of another version of mola may differ in none of these.
 	if len(diff) > 0 {
@@ -123,6 +122,12 @@ type guest struct {
 	stop chan struct{}
 	done chan struct{}
 	err  error
+
+	// disk is the data disk's file, which grows while diskMu is held, to
+	// diskLimit at the latest.
+	disk      string
+	diskMu    sync.Mutex
+	diskLimit int64
 }
 
 // startGuest boots Debian with the shares, which it closes when the guest
@@ -130,7 +135,8 @@ type guest struct {
 func startGuest(ctx context.Context, state string, settings guestSettings, shares []*hostfs.Share) *guest {
 	ctx, cancel := context.WithCancelCause(ctx)
 	g := &guest{ctx: ctx, cancel: cancel, sockets: vsock.New(), ready: make(chan struct{}),
-		stop: make(chan struct{}), done: make(chan struct{})}
+		stop: make(chan struct{}), done: make(chan struct{}),
+		disk: filepath.Join(state, "data.ext4"), diskLimit: settings.Disk}
 	go func() {
 		g.err = g.run(state, settings, shares)
 		cause := g.err
@@ -141,6 +147,22 @@ func startGuest(ctx context.Context, state string, settings guestSettings, share
 		close(g.done)
 	}()
 	return g
+}
+
+// growDisk grows the data disk to limit, for a session that asks for a
+// larger one than the guest started with. The guest sees the disk's new
+// size from its next start, whatever limit that has, as a disk does not
+// shrink. growDisk returns the new size, or 0 if the disk did not grow.
+func (g *guest) growDisk(limit int64) int64 {
+	g.diskMu.Lock()
+	defer g.diskMu.Unlock()
+	// A guest that has yet to make its disk makes it this large.
+	g.diskLimit = max(g.diskLimit, limit)
+	size, err := growDisk(g.disk, limit)
+	if err != nil {
+		return 0
+	}
+	return size
 }
 
 // shutdown stops the guest and waits for it. It is called once.
@@ -187,11 +209,13 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 	if err != nil {
 		return err
 	}
-	data, err := dataDisk(state, kernel, settings.Disk)
+	g.diskMu.Lock()
+	err = dataDisk(g.disk, kernel, g.diskLimit)
+	g.diskMu.Unlock()
 	if err != nil {
 		return err
 	}
-	dataFile, err := os.OpenFile(data, os.O_RDWR, 0)
+	dataFile, err := os.OpenFile(g.disk, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
