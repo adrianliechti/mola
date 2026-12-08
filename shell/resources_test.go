@@ -15,7 +15,7 @@ func TestResources(t *testing.T) {
 		t.Setenv(name, "")
 	}
 	r, err := resourcesFor(Config{}, state)
-	if err != nil || r.CPUs < 1 || r.Memory < 3<<30 || r.Disk != defaultDisk {
+	if err != nil || r.CPUs < 1 || r.Memory < 2<<30 || r.Disk != defaultDisk {
 		t.Fatalf("defaults: %+v, %v", r, err)
 	}
 	config := "# mola\n\ncpus = 3\n Memory=6GiB \ndisk = 64g\n"
@@ -67,7 +67,7 @@ func TestResources(t *testing.T) {
 }
 
 func TestDefaultResources(t *testing.T) {
-	for n, want := range map[int]int{0: 1, 1: 1, 2: 2, 4: 2, 8: 4, 12: 6, 16: 8, 64: 8} {
+	for n, want := range map[int]int{0: 1, 1: 1, 2: 1, 3: 1, 4: 2, 8: 4, 12: 6, 16: 8, 64: 8} {
 		if got := defaultCPUs(n); got != want {
 			t.Errorf("defaultCPUs(%d) = %d, want %d", n, got, want)
 		}
@@ -76,14 +76,18 @@ func TestDefaultResources(t *testing.T) {
 		goos        string
 		total, want int64
 	}{
-		{"linux", 0, 3 << 30},
-		{"linux", 4 << 30, 3 << 30},
+		{"linux", 0, 2 << 30},
+		{"linux", 2 << 30, 2 << 30},
+		{"linux", 4 << 30, 2 << 30},
+		{"linux", 5 << 30, 3 << 30},
 		{"linux", 16<<30 - 300<<20, 8 << 30},
 		{"windows", 16<<30 - 300<<20, 4 << 30},
 		{"linux", 7 << 30, 4 << 30},
 		{"darwin", 16 << 30, 8 << 30},
 		{"darwin", 64 << 30, 8 << 30},
-		{"windows", 8 << 30, 3 << 30},
+		{"windows", 4 << 30, 2 << 30},
+		{"windows", 8 << 30, 2 << 30},
+		{"windows", 12 << 30, 3 << 30},
 		{"windows", 16 << 30, 4 << 30},
 		{"windows", 32 << 30, 8 << 30},
 	} {

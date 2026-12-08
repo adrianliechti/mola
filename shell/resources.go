@@ -101,19 +101,19 @@ func (r *resources) check() error {
 }
 
 // defaultCPUs is the guest's CPUs on a host with n logical processors:
-// half of them, at least 2 and at most 8. Each CPU has its own translations
+// half of them, at least 1 and at most 8. Each CPU has its own translations
 // of the guest's code, and keeping several in step costs the kernel, so the
 // same work takes more of the host than on fewer, and a CPU is worth it for
 // work that the host has a processor free for. Half also leaves the host
 // its own, and on Apple silicon is about its performance cores.
 func defaultCPUs(n int) int {
-	return min(max(n/2, 2), 8, max(n, 1))
+	return min(max(n/2, 1), 8)
 }
 
 // defaultMemory is the guest's memory on a host with total bytes of
 // physical memory, or 0 if that is not known: half of it, a quarter on
 // Windows, to the nearest GiB (a host of 16 GiB keeps some for itself and
-// says less), at least 3 GiB and at most 8 GiB. The guest's kernel keeps
+// says less), at least 2 GiB and at most 8 GiB. The guest's kernel keeps
 // its record of every page, about 2 % of the memory, in the host's at all
 // times, and on Windows all of it counts against what the system can
 // commit from the start.
@@ -122,7 +122,7 @@ func defaultMemory(goos string, total int64) int64 {
 	if goos == "windows" {
 		share = total / 4
 	}
-	return min(max((share+512<<20)&^(1<<30-1), 3<<30), 8<<30)
+	return min(max((share+512<<20)&^(1<<30-1), 2<<30), 8<<30)
 }
 
 func parseCPUs(s string) (int, error) {
