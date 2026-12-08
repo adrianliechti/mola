@@ -49,7 +49,7 @@ func runSession(parent context.Context, mode worker.Mode, settings guestSettings
 		return 1, errors.New("guest working directory cannot contain NUL bytes")
 	}
 	request := sessionRequest{
-		Guest: settings.identity(), Dir: []byte(cfg.Dir), Term: os.Getenv("TERM"), Terminal: terminal != nil,
+		Guest: settings.identity(), Settings: settings, Dir: []byte(cfg.Dir), Term: os.Getenv("TERM"), Terminal: terminal != nil,
 		Command: make([][]byte, len(command)), Env: sessionEnv(),
 	}
 	for i, arg := range command {

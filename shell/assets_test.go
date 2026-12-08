@@ -64,3 +64,63 @@ func TestOwnDistro(t *testing.T) {
 	}
 	disk.File.Close()
 }
+
+// A data disk grows to its limit, or to what the host has free, in steps,
+// and never shrinks. What it does not hold takes no space.
+func TestGrowDisk(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "data.ext4")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(templateSize); err != nil {
+		t.Fatal(err)
+	}
+	if !sparseFiles(f) {
+		t.Skip("the file system has no sparse files")
+	}
+	used, free, err := diskSpace(f)
+	if err != nil || used > 1<<20 || free <= 0 {
+		t.Fatalf("diskSpace: %d used, %d free, %v", used, free, err)
+	}
+	limit := int64(10 << 30)
+	want := min(limit, (used+free)/diskStep*diskStep)
+	if want <= templateSize {
+		t.Skip("too little free space to grow")
+	}
+	if grown, err := growDisk(path, limit); err != nil || grown != want {
+		t.Fatalf("growDisk returned %d, %v, want %d", grown, err, want)
+	}
+	if grown, err := growDisk(path, limit); err != nil || grown != 0 {
+		t.Fatalf("growing again returned %d, %v", grown, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != want {
+		t.Fatalf("disk of %d bytes, want %d: %v", info.Size(), want, err)
+	}
+	if used, _, err := diskSpace(f); err != nil || used > 1<<20 {
+		t.Fatalf("the grown disk takes %d bytes: %v", used, err)
+	}
+	if grown, err := growDisk(path, templateSize); grown != 0 || err != nil {
+		t.Fatalf("growDisk to a lower limit returned %d, %v", grown, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != want {
+		t.Fatalf("a lower limit shrank the disk: %d bytes, %v", info.Size(), err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("growing left files beside the disk: %v", entries)
+	}
+}
+
+// A session that lets the disk grow more than the guest's settings do,
+// before the guest has made its disk, has it made that large.
+func TestGuestGrowDiskBeforeStart(t *testing.T) {
+	g := &guest{disk: filepath.Join(t.TempDir(), "data.ext4"), diskLimit: 128 << 30}
+	if n := g.growDisk(64 << 30); n != 0 || g.diskLimit != 128<<30 {
+		t.Fatalf("a lower limit: grew to %d, limit %d", n, g.diskLimit)
+	}
+	if n := g.growDisk(256 << 30); n != 0 || g.diskLimit != 256<<30 {
+		t.Fatalf("a higher limit: grew to %d, limit %d", n, g.diskLimit)
+	}
+}

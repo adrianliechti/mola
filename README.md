@@ -58,7 +58,7 @@ func debianVersion(ctx context.Context) (string, int, error) {
 }
 ```
 
-`Config.HomeDir` selects the host share, `Config.DisableDrives` leaves out the Windows drives, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default. If an embedding application starts the shared guest, that application process owns the guest. The standalone executable starts its guest in a separate background process.
+`Config.HomeDir` selects the host share, `Config.DisableDrives` leaves out the Windows drives, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. `Config.CPUs`, `Config.Memory`, and `Config.DiskSize` override the guest's resources, described below. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default. If an embedding application starts the shared guest, that application process owns the guest. The standalone executable starts its guest in a separate background process.
 
 ## Commands and storage
 
@@ -68,24 +68,47 @@ func debianVersion(ctx context.Context) (string, int, error) {
 printf 'hello\n' | ./mola -- tr a-z A-Z
 ./mola --cd /tmp
 ./mola --home .
+./mola --cpus 4 --memory 8G --disk 256G
 ```
 
-Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
+Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Use `--cpus`, `--memory`, and `--disk` to size the guest. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
 The home and drive mounts are virtio-fs shares that access files with the host account's permissions. Debian asks the host about a file again after a second, so a change that a host program makes shows up within that time, and it keeps what it has read of a file until the file's modification time or size changes. Directory listings skip protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
 `flock` and `fcntl` record locks work in the mounts, so SQLite databases and lock files there behave as on a Linux disk. The locks coordinate guest processes only, and host programs do not see them. FIFOs and Unix sockets also work. Data passes through the guest kernel, so a host program cannot connect to them. While the guest runs, the host shows an empty file in place of each FIFO or socket. Mola removes these files when the guest shuts down. Files in the mounts belong to the Debian user. One that `root` creates, or that `chown` gives to another user, keeps that owner until the guest shuts down, because the host stores none.
 
-Debian files outside the mounted home and temporary filesystems persist on a 4 GiB sparse disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows).
+Debian files outside the mounted home and temporary filesystems persist on a disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows). It is a sparse file, which takes the host's space for what Debian keeps there, and a file deleted in Debian gives its space back at once. At each start the disk grows, in steps of 4 GiB, to what it holds and what the host's drive has free, up to 128 GiB (`--disk`, below), so that Debian finds its disk full before the host's drive is. It never shrinks. Growing a disk takes a fraction of a second at that start, for Debian to grow its file system, and a few MiB on the host. A disk of an earlier version, 4 GiB, grows too. On a drive without sparse files, such as exFAT or HFS+, the disk stays at 4 GiB.
 
-Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, and Debian image. Set `MOLA_HOME` to a different directory for a separate guest.
+To start Debian over from the image, run `sudo kw-overlay discard debian` and exit every session. The next start sets the changes aside in `/data/distros/debian/discarded-TIME`, and deleting that directory gives its space back to the host. Deleting `data.ext4` while no session runs starts over with an empty disk.
+
+Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, Debian image, CPUs, and memory. Set `MOLA_HOME` to a different directory for a separate guest.
 
 | Setting | Purpose |
 | --- | --- |
 | `MOLA_HOME` | Override the default `.mola` directory in your user profile for the writable guest disk and session state. |
+| `MOLA_CPUS` | The guest's CPUs, from 1 to 16. |
+| `MOLA_MEMORY` | The guest's memory, such as `8G`, from 64 MiB to 128 GiB. |
+| `MOLA_DISK` | The most that the disk grows to, such as `256G`, at least 4 GiB. |
 | `ROOMETTE_DISTRO` | Use an existing compatible image: a `debian.erofs.zst` as `build.sh` makes it, or an uncompressed `debian.erofs`. |
 | `ROOMETTE_KERNEL` | Override the embedded kernel bundle. |
 | `ROOMETTE_DIR` | Load the kernel from a Roomette checkout's `bundle/roomette.wasm`. |
+
+## CPUs, memory, and disk
+
+The guest has half of the host's logical processors, at least 1 and at most 8, and half of the host's memory, at least 2 GiB and at most 8 GiB. On Windows it has a quarter of the memory. Debian's programs run on all of its CPUs at once, on ARM64 and x86-64 hosts alike, but each CPU translates the code that it runs for itself, and the guest's kernel keeps its CPUs in step, so the same work takes more of the host on more CPUs. On a 4-core x86-64 host, a guest with 4 CPUs ran its first command 1.25 s after `mola` started instead of 0.85 s with one, and held 390 MiB of the host's memory when idle instead of 290 MiB, and 700 MiB instead of 380 MiB after `xz -T0` and 64 `gzip` pipelines through `xargs -P`. That work took from 6 % more processor time, for the pipelines, to 50 % more, for `xz`, and half as long when the host had processors to spare. Half of the processors leaves the rest to the host's own programs, and on Apple silicon is about its performance cores.
+
+Only the memory that Debian uses takes the host's, and what it frees goes back within seconds. The kernel's record of every page stays, about 2 % of the guest's memory: with 4 CPUs, a guest of 3 GiB held 370 MiB when idle, one of 8 GiB 490 MiB, and one of 32 GiB 860 MiB. On Windows, all of the guest's memory counts against what the system can commit, its memory and page file, from the start, used or not, which is why the guest has less of it there.
+
+Set `--cpus`, `--memory`, and `--disk` for one guest, `MOLA_CPUS`, `MOLA_MEMORY`, and `MOLA_DISK` for every guest that a shell starts, or keep them in a file `config` in the state directory (`~/.mola/config`, or `%USERPROFILE%\.mola\config`), one setting a line. The disk's setting is the most that it grows to. A flag comes before a variable, and a variable before the file. Sizes take K, M, G, or T, for KiB, MiB, GiB, or TiB.
+
+```
+# ~/.mola/config
+cpus = 4
+memory = 8G
+disk = 256G
+```
+
+A guest keeps its CPUs and memory until its last session exits. A session that asks for others fails, and says how they differ. A session that lets the disk grow more joins the guest: the disk grows at once, the session says so, and Debian sees the new size from its next start. A lower limit changes nothing, as the disk does not shrink.
 
 ## One localhost
 
@@ -111,7 +134,7 @@ For a server started in Debian on port 3000, open `http://localhost:3000/` on th
 
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other CPUs, one that joins with a higher disk limit, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 
