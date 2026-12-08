@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/adrianliechti/mola/internal/hostfs"
+	"github.com/adrianliechti/mola/internal/size"
 	"github.com/adrianliechti/roomette"
 	"github.com/adrianliechti/roomette/vsock"
 )
@@ -50,11 +51,16 @@ type guestSettings struct {
 	DisableDrives bool
 	Distro        string
 	Kernel        string
+	resources
 }
 
 func guestSettingsFor(cfg Config) (guestSettings, error) {
+	res, err := resourcesFor(cfg, cfg.StateDir)
+	if err != nil {
+		return guestSettings{}, err
+	}
 	g := guestSettings{Home: cfg.HomeDir, DisableDrives: runtime.GOOS == "windows" && cfg.DisableDrives,
-		Distro: os.Getenv("ROOMETTE_DISTRO"), Kernel: os.Getenv("ROOMETTE_KERNEL")}
+		Distro: os.Getenv("ROOMETTE_DISTRO"), Kernel: os.Getenv("ROOMETTE_KERNEL"), resources: res}
 	if dir := os.Getenv("ROOMETTE_DIR"); g.Kernel == "" && dir != "" {
 		g.Kernel = filepath.Join(dir, "bundle", "roomette.wasm")
 	}
@@ -71,8 +77,40 @@ func guestSettingsFor(cfg Config) (guestSettings, error) {
 }
 
 func (g guestSettings) identity() [sha256.Size]byte {
-	settings := fmt.Sprintf("%s\x00%t\x00%s\x00%s", g.Home, g.DisableDrives, g.Distro, g.Kernel)
+	settings := fmt.Sprintf("%s\x00%t\x00%s\x00%s\x00%d\x00%d\x00%d", g.Home, g.DisableDrives, g.Distro, g.Kernel,
+		g.CPUs, g.Memory, g.Disk)
 	return sha256.Sum256([]byte(settings))
+}
+
+// mismatch is the error for a session that asks for other settings than
+// the running guest's, g's.
+func (g guestSettings) mismatch(want guestSettings) error {
+	var diff []string
+	if g.Home != want.Home {
+		diff = append(diff, fmt.Sprintf("the home %s, not %s", g.Home, want.Home))
+	}
+	if g.DisableDrives != want.DisableDrives {
+		diff = append(diff, map[bool]string{false: "the drives mounted", true: "no drives mounted"}[g.DisableDrives])
+	}
+	if g.Distro != want.Distro || g.Kernel != want.Kernel {
+		diff = append(diff, "another Debian image or kernel")
+	}
+	if g.CPUs != want.CPUs {
+		diff = append(diff, fmt.Sprintf("%d CPUs, not %d", g.CPUs, want.CPUs))
+	}
+	if g.Memory != want.Memory {
+		diff = append(diff, fmt.Sprintf("%s of memory, not %s", size.Format(g.Memory), size.Format(want.Memory)))
+	}
+	if g.Disk != want.Disk {
+		diff = append(diff, fmt.Sprintf("a disk that grows to %s, not %s", size.Format(g.Disk), size.Format(want.Disk)))
+	}
+	what := "other settings"
+	// A session of another version of mola may differ in none of these.
+	if len(diff) > 0 {
+		what += ": " + strings.Join(diff, "; ")
+	}
+	return fmt.Errorf("the running Debian guest has %s. It keeps them until its last session exits. "+
+		"Match them, or set MOLA_HOME to another directory for a separate guest", what)
 }
 
 type guest struct {
@@ -149,7 +187,7 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 	if err != nil {
 		return err
 	}
-	data, err := dataDisk(state, kernel, defaultDisk)
+	data, err := dataDisk(state, kernel, settings.Disk)
 	if err != nil {
 		return err
 	}
@@ -203,6 +241,8 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 	var log bytes.Buffer
 	err = roomette.Run(ctx, roomette.Config{
 		Kernel:       kernel,
+		CPUs:         settings.CPUs,
+		Memory:       settings.Memory,
 		Network:      network,
 		Loopback:     true,
 		Certificates: certs,

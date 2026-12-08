@@ -58,7 +58,7 @@ func debianVersion(ctx context.Context) (string, int, error) {
 }
 ```
 
-`Config.HomeDir` selects the host share, `Config.DisableDrives` leaves out the Windows drives, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default. If an embedding application starts the shared guest, that application process owns the guest. The standalone executable starts its guest in a separate background process.
+`Config.HomeDir` selects the host share, `Config.DisableDrives` leaves out the Windows drives, `Config.Dir` sets the Linux working directory, and `Config.StateDir` selects a persistent disk directory for your application. `Config.CPUs`, `Config.Memory`, and `Config.DiskSize` override the guest's resources, described below. Pass `os.Stdin`, `os.Stdout`, and `os.Stderr` for an interactive session. The command adapter supplies these by default. If an embedding application starts the shared guest, that application process owns the guest. The standalone executable starts its guest in a separate background process.
 
 ## Commands and storage
 
@@ -68,9 +68,10 @@ func debianVersion(ctx context.Context) (string, int, error) {
 printf 'hello\n' | ./mola -- tr a-z A-Z
 ./mola --cd /tmp
 ./mola --home .
+./mola --cpus 4 --memory 8G
 ```
 
-Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
+Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`. Use `--cpus` and `--memory` to size the guest. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
 The home and drive mounts are virtio-fs shares that access files with the host account's permissions. Debian asks the host about a file again after a second, so a change that a host program makes shows up within that time, and it keeps what it has read of a file until the file's modification time or size changes. Directory listings skip protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
@@ -78,14 +79,32 @@ The home and drive mounts are virtio-fs shares that access files with the host a
 
 Debian files outside the mounted home and temporary filesystems persist on a disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows). It is a sparse file, which takes the host's space for what Debian keeps there, and a file deleted in Debian gives its space back at once. At each start the disk grows, in steps of 4 GiB, to what it holds and what the host's drive has free, up to 128 GiB, so that Debian finds its disk full before the host's drive is. It never shrinks. Growing a disk takes a fraction of a second at that start, for Debian to grow its file system, and a few MiB on the host. A disk of an earlier version, 4 GiB, grows too. On a drive without sparse files, such as exFAT or HFS+, the disk stays at 4 GiB.
 
-Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, and Debian image. Set `MOLA_HOME` to a different directory for a separate guest.
+Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, Debian image, CPUs, memory, and disk limit. Set `MOLA_HOME` to a different directory for a separate guest.
 
 | Setting | Purpose |
 | --- | --- |
 | `MOLA_HOME` | Override the default `.mola` directory in your user profile for the writable guest disk and session state. |
+| `MOLA_CPUS` | The guest's CPUs, from 1 to 16. |
+| `MOLA_MEMORY` | The guest's memory, such as `8G`, from 64 MiB to 128 GiB. |
+| `MOLA_DISK` | The most that the disk grows to, such as `256G`, at least 4 GiB. |
 | `ROOMETTE_DISTRO` | Use an existing compatible image: a `debian.erofs.zst` as `build.sh` makes it, or an uncompressed `debian.erofs`. |
 | `ROOMETTE_KERNEL` | Override the embedded kernel bundle. |
 | `ROOMETTE_DIR` | Load the kernel from a Roomette checkout's `bundle/roomette.wasm`. |
+
+## CPUs and memory
+
+The guest has a CPU for each of the host's logical processors, up to 16, and half of the host's memory, at least 3 GiB. Debian's programs run on all of its CPUs at once, on ARM64 and x86-64 hosts alike. Only the memory that Debian uses takes the host's, and what it frees goes back within seconds. On Windows, all of the guest's memory counts against what the system can commit from the start, used or not.
+
+Set `--cpus` and `--memory` for one guest, `MOLA_CPUS` and `MOLA_MEMORY` for every guest that a shell starts, or keep them in a file `config` in the state directory (`~/.mola/config`, or `%USERPROFILE%\.mola\config`), one setting a line. `disk` there, or `MOLA_DISK`, is the most that the disk grows to. A flag comes before a variable, and a variable before the file. Sizes take K, M, G, or T, for KiB, MiB, GiB, or TiB.
+
+```
+# ~/.mola/config
+cpus = 4
+memory = 8G
+disk = 256G
+```
+
+A guest keeps its settings until its last session exits. A session that asks for others fails, and says how they differ.
 
 ## One localhost
 

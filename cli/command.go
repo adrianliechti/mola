@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path"
+	"strconv"
 
+	"github.com/adrianliechti/mola/internal/size"
 	"github.com/adrianliechti/mola/shell"
 	"github.com/sirupsen/logrus"
 )
@@ -27,15 +29,19 @@ const usage = `Usage: %[1]s [--home HOST_DIR] [--no-drives] [--cd GUEST_DIR] [CO
 Start Debian Bash with the host home mounted at /home/user and, on
 Windows, local drives at /mnt/c, /mnt/d, and so on.
 With no command, Bash reads from the terminal or standard input.
---home DIR   Share another directory as the guest home.
---no-drives  Do not mount Windows drives.
---cd DIR     Start in an absolute Linux directory.
---           End launcher option processing.`
+--home DIR     Share another directory as the guest home.
+--no-drives    Do not mount Windows drives.
+--cd DIR       Start in an absolute Linux directory.
+--cpus N       Start the guest with N CPUs (MOLA_CPUS).
+--memory SIZE  Start the guest with SIZE of memory, such as 8G (MOLA_MEMORY).
+--             End launcher option processing.`
 
 type options struct {
 	home     string
 	noDrives bool
 	dir      string
+	cpus     int
+	memory   int64
 	command  []string
 }
 
@@ -59,6 +65,24 @@ func parse(args []string) (options, error) {
 					return o, errors.New("--cd needs an absolute Linux path")
 				}
 				o.dir = args[1]
+			}
+			args = args[2:]
+		case "--cpus", "--memory":
+			if len(args) < 2 {
+				return o, fmt.Errorf("%s needs a value", args[0])
+			}
+			if args[0] == "--cpus" {
+				n, err := strconv.Atoi(args[1])
+				if err != nil || n < 1 {
+					return o, errors.New("--cpus needs a number of CPUs")
+				}
+				o.cpus = n
+			} else {
+				n, err := size.Parse(args[1])
+				if err != nil || n == 0 {
+					return o, errors.New("--memory needs a size such as 8G")
+				}
+				o.memory = n
 			}
 			args = args[2:]
 		case "-c":
@@ -130,6 +154,12 @@ func (c Command) Run(ctx context.Context, args []string) (int, error) {
 	}
 	if o.dir != "" {
 		c.Config.Dir = o.dir
+	}
+	if o.cpus != 0 {
+		c.Config.CPUs = o.cpus
+	}
+	if o.memory != 0 {
+		c.Config.Memory = o.memory
 	}
 	return shell.Run(ctx, c.Config, o.command...)
 }

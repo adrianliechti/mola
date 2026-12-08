@@ -164,8 +164,12 @@ func launchWorker(ctx context.Context, mode worker.Mode, state string, settings 
 		}
 		defer r.Close()
 		cmd := exec.Command(exe, args...)
+		// The worker resolves its settings as this process did.
 		cmd.Env = append(os.Environ(), "MOLA_HOME="+state, "ROOMETTE_DISTRO="+settings.Distro,
-			"ROOMETTE_KERNEL="+settings.Kernel, "ROOMETTE_DIR=")
+			"ROOMETTE_KERNEL="+settings.Kernel, "ROOMETTE_DIR=",
+			fmt.Sprintf("%s=%d", settingEnv(settingCPUs), settings.CPUs),
+			fmt.Sprintf("%s=%dK", settingEnv(settingMemory), settings.Memory>>10),
+			fmt.Sprintf("%s=%dK", settingEnv(settingDisk), settings.Disk>>10))
 		cmd.Stdout = w
 		detachWorker(cmd)
 		err = cmd.Start()
@@ -200,7 +204,7 @@ func launchWorker(ctx context.Context, mode worker.Mode, state string, settings 
 type workerServer struct {
 	listener net.Listener
 	guest    *guest
-	settings [32]byte
+	settings guestSettings
 	ssh      *ssh.ServerConfig
 	done     chan struct{}
 	exitErr  error
@@ -257,7 +261,7 @@ func serveMountedWorker(ctx context.Context, state string, settings guestSetting
 		return err
 	}
 	s := workerServer{
-		listener: ln, guest: startGuest(ctx, state, settings, shares), settings: settings.identity(),
+		listener: ln, guest: startGuest(ctx, state, settings, shares), settings: settings,
 		ssh: config, done: make(chan struct{}),
 	}
 	notified = true
@@ -384,8 +388,8 @@ func (s *workerServer) handle(conn net.Conn) {
 	switch {
 	case decoder.Decode(&req) != nil:
 		err = errors.New("invalid Debian session request")
-	case req.Guest != s.settings:
-		err = errors.New("the running Debian guest uses different home, drive, or image settings. Match those settings or use another state directory")
+	case req.Guest != s.settings.identity():
+		err = s.settings.mismatch(req.Settings)
 	default:
 		_ = conn.SetDeadline(time.Time{})
 		// The request is the first value on stdin. Preserve any input
