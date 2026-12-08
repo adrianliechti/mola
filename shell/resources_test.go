@@ -67,7 +67,7 @@ func TestResources(t *testing.T) {
 }
 
 func TestDefaultResources(t *testing.T) {
-	for n, want := range map[int]int{0: 1, 1: 1, 4: 4, 12: 12, 64: 16} {
+	for n, want := range map[int]int{0: 1, 1: 1, 2: 2, 4: 2, 8: 4, 12: 6, 16: 8, 64: 8} {
 		if got := defaultCPUs(n); got != want {
 			t.Errorf("defaultCPUs(%d) = %d, want %d", n, got, want)
 		}
@@ -78,9 +78,14 @@ func TestDefaultResources(t *testing.T) {
 	}{
 		{"linux", 0, 3 << 30},
 		{"linux", 4 << 30, 3 << 30},
-		{"linux", 16<<30 - 200<<20, 7 << 30},
-		{"darwin", 32 << 30, 16 << 30},
-		{"linux", 512 << 30, 128 << 30},
+		{"linux", 16<<30 - 300<<20, 8 << 30},
+		{"windows", 16<<30 - 300<<20, 4 << 30},
+		{"linux", 7 << 30, 4 << 30},
+		{"darwin", 16 << 30, 8 << 30},
+		{"darwin", 64 << 30, 8 << 30},
+		{"windows", 8 << 30, 3 << 30},
+		{"windows", 16 << 30, 4 << 30},
+		{"windows", 32 << 30, 8 << 30},
 	} {
 		if got := defaultMemory(c.goos, c.total); got != c.want {
 			t.Errorf("defaultMemory(%s, %d) = %d, want %d", c.goos, c.total, got, c.want)
