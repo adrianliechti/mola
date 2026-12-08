@@ -132,7 +132,7 @@ For a server started in Debian on port 3000, open `http://localhost:3000/` on th
 
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other settings, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, and `xdg-open`. On macOS and Linux this also tests interactive Bash in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ## Rebuild the bundled assets
 

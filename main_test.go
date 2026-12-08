@@ -210,6 +210,46 @@ exit 29`, "second-ready")
 	}
 }
 
+// A session that asks for other CPUs or memory than the running guest has
+// fails and says how they differ. One that asks for the same joins it.
+func TestOtherSettings(t *testing.T) {
+	state, home := t.TempDir(), t.TempDir()
+	first := guestCommand(t, state, home, "--cpus", "2", "--memory", "1G", "-c", "nproc; read -r _ || :")
+	first.Stderr = os.Stderr
+	in, err := first.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := first.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if first.ProcessState == nil {
+			first.Process.Kill()
+			first.Wait()
+		}
+	}()
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "2\n" {
+		t.Fatalf("first session: %q, %v", line, err)
+	}
+	other, err := guestCommand(t, state, home, "--cpus", "3", "--memory", "1G", "--", "true").CombinedOutput()
+	if want := "has other settings: 2 CPUs, not 3. It keeps them"; !bytes.Contains(other, []byte(want)) {
+		t.Errorf("session with other CPUs: %v: %q, want %q", err, other, want)
+	}
+	same, err := guestCommand(t, state, home, "--memory", "1024M", "--cpus", "2", "--", "nproc").CombinedOutput()
+	if err != nil || string(same) != "2\n" {
+		t.Errorf("session with the same settings: %v: %q", err, same)
+	}
+	in.Close()
+	if err := first.Wait(); err != nil {
+		t.Fatalf("first session: %v", err)
+	}
+}
+
 func TestHostIntegration(t *testing.T) {
 	state, home := t.TempDir(), t.TempDir()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
