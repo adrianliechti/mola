@@ -64,3 +64,51 @@ func TestOwnDistro(t *testing.T) {
 	}
 	disk.File.Close()
 }
+
+// A data disk grows to its limit, or to what the host has free, in steps,
+// and never shrinks. What it does not hold takes no space.
+func TestGrowDisk(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "data.ext4")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(templateSize); err != nil {
+		t.Fatal(err)
+	}
+	if !sparseFiles(f) {
+		t.Skip("the file system has no sparse files")
+	}
+	used, free, err := diskSpace(f)
+	if err != nil || used > 1<<20 || free <= 0 {
+		t.Fatalf("diskSpace: %d used, %d free, %v", used, free, err)
+	}
+	limit := int64(10 << 30)
+	want := min(limit, (used+free)/diskStep*diskStep)
+	if want <= templateSize {
+		t.Skip("too little free space to grow")
+	}
+	for _, size := range []int64{want, want} {
+		if err := growDisk(path, limit); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.Size() != size {
+			t.Fatalf("disk of %d bytes, want %d: %v", info.Size(), size, err)
+		}
+	}
+	if used, _, err := diskSpace(f); err != nil || used > 1<<20 {
+		t.Fatalf("the grown disk takes %d bytes: %v", used, err)
+	}
+	if err := growDisk(path, templateSize); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != want {
+		t.Fatalf("a lower limit shrank the disk: %d bytes, %v", info.Size(), err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("growing left files beside the disk: %v", entries)
+	}
+}

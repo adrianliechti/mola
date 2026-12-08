@@ -149,7 +149,7 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 	if err != nil {
 		return err
 	}
-	data, err := dataDisk(state, kernel)
+	data, err := dataDisk(state, kernel, defaultDisk)
 	if err != nil {
 		return err
 	}

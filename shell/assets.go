@@ -81,19 +81,57 @@ func atomicFile(path string, fill func(*os.File) error) error {
 	return os.Rename(f.Name(), path)
 }
 
-func dataDisk(state string, kernel []byte) (string, error) {
+// A data disk grows to defaultDisk, in steps of diskStep, from the size of
+// the template that roomette.Seed writes.
+const (
+	defaultDisk  = 128 << 30
+	diskStep     = 4 << 30
+	templateSize = 4 << 30
+)
+
+// dataDisk returns the guest's persistent disk, which it makes from the
+// kernel's template where there is none, and grows (growDisk).
+func dataDisk(state string, kernel []byte, limit int64) (string, error) {
 	path := filepath.Join(state, "data.ext4")
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
-		return path, err
-	}
-	template, err := roomette.DataDiskTemplate(kernel)
-	if err != nil {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		template, err := roomette.DataDiskTemplate(kernel)
+		if err != nil {
+			return "", err
+		}
+		if err := atomicFile(path, func(f *os.File) error { return roomette.Seed(f, template) }); err != nil {
+			return "", err
+		}
+	} else if err != nil {
 		return "", err
 	}
-	return path, atomicFile(path, func(f *os.File) error {
-		if err := sizeSparseDisk(f, 4<<30); err != nil {
-			return err
-		}
-		return roomette.Seed(f, template)
-	})
+	// A disk that cannot grow is the size it was.
+	_ = growDisk(path, limit)
+	return path, nil
+}
+
+// growDisk makes the disk at path larger, up to limit, where the host's file
+// system has sparse files: there the disk takes the space of what the guest
+// keeps, and what it frees goes back to the host. It grows to what it takes
+// and what the file system has free, in steps of diskStep, so that the
+// guest finds its disk full before it fills the host's. It never shrinks,
+// as the file system on it cannot. The guest's /init grows that to the disk.
+func growDisk(path string, limit int64) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	used, free, err := diskSpace(f)
+	if err != nil {
+		return err
+	}
+	size := min(limit, (used+free)/diskStep*diskStep)
+	if size <= info.Size() || !sparseFiles(f) {
+		return nil
+	}
+	return f.Truncate(size)
 }
