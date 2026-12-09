@@ -39,8 +39,6 @@ func runShell(ctx context.Context, args []string) (int, error) {
 
 For example, `mytool shell` opens Bash and `mytool shell -c 'exit 7'` returns exit code 7 with a nil error. The caller handles signals, errors, and process exit. The kernel and Debian image are linked into the calling binary.
 
-The standalone executable runs quietly. To do the same in an embedding CLI, call `cli.QuietLogs()` once in your application's `main`. This discards output from the process-wide standard Logrus logger, including the Windows startup warning about `/etc/resolv.conf`. Bash output and errors returned by `Run` still reach the caller.
-
 To run a specific command or capture output, import `github.com/adrianliechti/mola/shell` and call `shell.Run` directly.
 
 ```go

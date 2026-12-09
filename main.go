@@ -13,7 +13,6 @@ import (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	cli.QuietLogs()
 	args := os.Args[1:]
 	mode := worker.Subprocess
 	if len(args) > 0 && args[0] == worker.Argument {

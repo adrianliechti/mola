@@ -6,7 +6,6 @@ require (
 	github.com/adrianliechti/roomette v0.2.1-0.20261209183642-4a98f26a81b2
 	github.com/creack/pty v1.1.24
 	github.com/gofrs/flock v0.13.1
-	github.com/sirupsen/logrus v1.10.2
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0

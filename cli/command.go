@@ -5,22 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"strconv"
 
 	"github.com/adrianliechti/mola/internal/size"
 	"github.com/adrianliechti/mola/shell"
-	"github.com/sirupsen/logrus"
 )
-
-// QuietLogs discards output from the process-wide standard Logrus logger used
-// by the virtual network. Call it once at application startup. Guest stdout,
-// guest stderr, and errors returned by Command.Run use separate channels.
-func QuietLogs() {
-	logrus.SetOutput(io.Discard)
-}
 
 const usage = `Usage: %[1]s [--home HOST_DIR] [--no-drives] [--no-host-commands] [--cd GUEST_DIR] [COMMAND [ARG...]]
        %[1]s [OPTIONS] -c 'BASH SCRIPT' [ARG...]
