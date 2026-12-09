@@ -3,7 +3,7 @@ module github.com/adrianliechti/mola
 go 1.27.4
 
 require (
-	github.com/adrianliechti/roomette v0.0.0-20261208162626-5979e0f0c79e
+	github.com/adrianliechti/roomette v0.2.1-0.20261209183642-4a98f26a81b2
 	github.com/creack/pty v1.1.24
 	github.com/gofrs/flock v0.13.1
 	github.com/sirupsen/logrus v1.10.2
