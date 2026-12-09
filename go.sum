@@ -1,5 +1,5 @@
-github.com/adrianliechti/roomette v0.2.1-0.20261209183642-4a98f26a81b2 h1:O5QNDia9HcLrszK7mvVdQEUsq9ALDaaO0xJsZ93PyvQ=
-github.com/adrianliechti/roomette v0.2.1-0.20261209183642-4a98f26a81b2/go.mod h1:TulDyhIFIPT1ce+3IElUUVf3xy6l5M3TGD3tztxTleQ=
+github.com/adrianliechti/roomette v0.2.1-0.20261209223659-866afb6563ce h1:NEqKAkduBoVOZFHNKAp9/KCtD9qqTVKZSbJnnzx0St8=
+github.com/adrianliechti/roomette v0.2.1-0.20261209223659-866afb6563ce/go.mod h1:TulDyhIFIPT1ce+3IElUUVf3xy6l5M3TGD3tztxTleQ=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
 github.com/gofrs/flock v0.13.1 h1:jjREztyBeSKBZYAC+mgc1laB+xsgy4kYMf3FbKF2UBo=
