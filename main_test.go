@@ -11,19 +11,122 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/term"
 )
 
 func TestMain(m *testing.M) {
+	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == hostToolName {
+		hostToolMain()
+	}
 	if os.Getenv("MOLA_TEST_CLI") == "1" {
 		main()
 		return
 	}
 	os.Exit(m.Run())
+}
+
+// hostToolName is a command that only the host has in these tests: this
+// test program under another name, in a directory of the host's PATH.
+const hostToolName = "mola-test-tool"
+
+// hostTool returns PATH with the directory of the host's tool first.
+func hostTool(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	tool := filepath.Join(dir, hostToolName)
+	if runtime.GOOS == "windows" {
+		tool += ".exe"
+	}
+	if os.Link(exe, tool) != nil {
+		data, err := os.ReadFile(exe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tool, data, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return "PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")
+}
+
+// hostToolMain is the host's tool: it tells what it was given, does what
+// its first argument names, and exits with 7.
+func hostToolMain() {
+	if len(os.Args) == 3 && os.Args[1] == "write" {
+		// Much output, and nothing else.
+		n, _ := strconv.Atoi(os.Args[2])
+		os.Stdout.Write(bytes.Repeat([]byte{'x'}, n))
+		os.Exit(0)
+	}
+	dir, _ := os.Getwd()
+	fmt.Printf("tool in %s with %q\n", dir, os.Args[1:])
+	stdin, stdout := int(os.Stdin.Fd()), int(os.Stdout.Fd())
+	size := func() string {
+		if !term.IsTerminal(stdin) || !term.IsTerminal(stdout) {
+			return "no terminal"
+		}
+		cols, rows, _ := term.GetSize(stdout)
+		return fmt.Sprintf("terminal %d %d", rows, cols)
+	}
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "stdin":
+			data, _ := io.ReadAll(os.Stdin)
+			fmt.Printf("input %q\n", data)
+		case "env":
+			for _, name := range os.Args[2:] {
+				fmt.Printf("%s=%s\n", name, os.Getenv(name))
+			}
+		case "terminal":
+			fmt.Println(size(), "TERM="+os.Getenv("TERM"))
+		case "resize":
+			fmt.Println("READY")
+			for until := time.Now().Add(30 * time.Second); size() != "terminal 42 110" && time.Now().Before(until); {
+				time.Sleep(50 * time.Millisecond)
+			}
+			fmt.Println("NOW", size())
+		case "key":
+			// Each key is the program's, without a line's end.
+			if old, err := term.MakeRaw(stdin); err == nil {
+				fmt.Print("PRESS\r\n")
+				key := make([]byte, 1)
+				os.Stdin.Read(key)
+				term.Restore(stdin, old)
+				fmt.Printf("KEY %q\n", key)
+			}
+		case "sleep":
+			fmt.Println("SLEEPING")
+			time.Sleep(time.Minute)
+		case "count":
+			n, _ := io.Copy(io.Discard, os.Stdin)
+			fmt.Println("read", n)
+		case "wait":
+			// Asked to end, it says so in a file.
+			asked := make(chan os.Signal, 1)
+			signal.Notify(asked, os.Interrupt, syscall.SIGTERM)
+			fmt.Println("WAITING")
+			select {
+			case <-asked:
+				os.WriteFile("asked to end", nil, 0600)
+			case <-time.After(time.Minute):
+			}
+		}
+	}
+	fmt.Fprintln(os.Stderr, "tool's error")
+	os.Exit(7)
 }
 
 func guestCommand(t *testing.T, state, home string, args ...string) *exec.Cmd {
@@ -413,5 +516,123 @@ read -r _ || :`
 	if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second); err == nil {
 		c.Close()
 		t.Errorf("port %d still open after the guest stopped", port)
+	}
+}
+
+// A command that Debian does not have is the host's, if the host has it:
+// from Bash and its scripts, and as mola's own command. It runs in the
+// host's directory for the guest's, with the guest command's arguments,
+// input, output, error and exit status, and with the variables that
+// MOLAENV names.
+func TestHostCommands(t *testing.T) {
+	base := t.TempDir()
+	home, state := filepath.Join(base, "home"), filepath.Join(base, "state")
+	work := filepath.Join(home, "work dir")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := hostTool(t)
+	// As mola has them, and as the tool reports its own.
+	hostHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostWork := filepath.Join(hostHome, "work dir")
+	run := func(state string, args ...string) (string, string, int) {
+		t.Helper()
+		cmd := guestCommand(t, state, home, args...)
+		cmd.Dir = work
+		cmd.Env = append(cmd.Env, path)
+		cmd.Stdin = strings.NewReader("")
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatalf("%v\n%s", err, &stderr)
+		}
+		return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
+	}
+	const script = `out=$(printf 'from the guest' | mola-test-tool stdin 'two words' 2>error.txt)
+echo "status $? error $(cat error.txt)"
+echo "$out"
+# The host program's output is the guest's to pipe.
+mola-test-tool piped 2>/dev/null | tr a-z A-Z | head -n 1 | cut -c 1-12
+export FOO=bar DIR=$HOME/dir LIST=$PWD:/etc UNNAMED=x GUEST=x
+MOLAENV=FOO:DIR/p:LIST/l:GUEST/u:UNSET mola-test-tool env FOO DIR LIST UNNAMED GUEST 2>/dev/null | tail -n +2
+# A directory that the host does not have is the shared home there.
+(cd /tmp && mola host mola-test-tool elsewhere 2>/dev/null)
+# A script of Bash's has the host's commands too.
+echo 'mola-test-tool script 2>/dev/null' > script.sh
+bash script.sh
+# What neither has is not found, as ever.
+no-such-command-anywhere
+echo "status $?"
+mola host no-such-command-anywhere
+echo "status $?"
+-no-such-command 2>&1
+# Debian's own commands are Debian's.
+type -P ls env
+# Much output and much input arrive whole, with the input's end.
+mola-test-tool write 3000000 | wc -c
+head -c 3000000 /dev/zero | mola-test-tool count 2>/dev/null | tail -n 1
+# The host program ends when the guest's command does. Windows has no
+# request to end for it, only an end.
+timeout 2 mola host mola-test-tool wait 2>/dev/null | tail -n 1
+echo "status ${PIPESTATUS[0]}"
+if [[ $1 != windows ]]; then
+    for _ in {1..100}; do [[ -e 'asked to end' ]] && break; sleep 0.1; done
+    [[ -e 'asked to end' ]] || echo "the host program was not asked to end"
+fi
+# The host's paths of Debian's, and Debian's of the host's.
+mola path . ~ 'a file' /mnt/../home/user/x/
+mola path -m sub | tr -d '\\' | tail -c 14
+mola path -g "$(mola path .)" "$2" "$(mola path -m sub/file)" sub/file
+mola path /etc/hosts sub
+echo "status $?"
+# A link of Debian's leads to a directory that the host has.
+ln -s "$PWD" /tmp/link
+(cd /tmp/link && mola-test-tool link 2>/dev/null)
+mola path /tmp/link/file
+mola path 2>/dev/null
+echo "status $?"
+mola 2>&1 | head -n 1`
+	stdout, stderr, code := run(state, "-c", script, "bash", runtime.GOOS, hostHome)
+	wantOut := "status 7 error tool's error\n" +
+		fmt.Sprintf("tool in %s with %q\ninput %q\n", hostWork, []string{"stdin", "two words"}, "from the guest") +
+		strings.ToUpper(fmt.Sprintf("tool in %s", hostWork))[:12] + "\n" +
+		"FOO=bar\nDIR=" + filepath.Join(hostHome, "dir") + "\nLIST=" + hostWork + string(os.PathListSeparator) + "/etc\nUNNAMED=\nGUEST=\n" +
+		fmt.Sprintf("tool in %s with %q\n", hostHome, []string{"elsewhere"}) +
+		fmt.Sprintf("tool in %s with %q\n", hostWork, []string{"script"}) +
+		"status 127\nstatus 127\nbash: -no-such-command: command not found\n/usr/bin/ls\n/usr/bin/env\n" +
+		"3000000\nread 3000000\nWAITING\nstatus 124\n" +
+		hostWork + "\n" + hostHome + "\n" + filepath.Join(hostWork, "a file") + "\n" + filepath.Join(hostHome, "x") + "\n" +
+		"/work dir/sub\n" +
+		"/home/user/work dir\n/home/user\n/home/user/work dir/sub/file\nsub/file\n" +
+		filepath.Join(hostWork, "sub") + "\nstatus 1\n" +
+		fmt.Sprintf("tool in %s with %q\n", hostWork, []string{"link"}) +
+		filepath.Join(hostWork, "file") + "\nstatus 2\nUsage: mola host COMMAND [ARG...]\n"
+	wantErr := "bash: no-such-command-anywhere: command not found\nmola: no-such-command-anywhere: not found on the host\n" +
+		"mola: /etc/hosts: not in a directory shared with the host\n"
+	if code != 0 || stdout != wantOut || stderr != wantErr {
+		t.Errorf("host commands: exit %d\nstdout %q\n  want %q\nstderr %q\n  want %q", code, stdout, wantOut, stderr, wantErr)
+	}
+	// As the command of mola itself.
+	stdout, stderr, code = run(state, "--", hostToolName, "direct")
+	if want := fmt.Sprintf("tool in %s with %q\n", hostWork, []string{"direct"}); code != 7 || stdout != want || stderr != "tool's error\n" {
+		t.Errorf("mola -- %s: exit %d, stdout %q, stderr %q", hostToolName, code, stdout, stderr)
+	}
+	if _, stderr, code = run(state, "--", "no-such-command-anywhere"); code != 127 || stderr != "bash: no-such-command-anywhere: command not found\n" {
+		t.Errorf("mola -- no-such-command-anywhere: exit %d, stderr %q", code, stderr)
+	}
+	// A guest that may not run the host's commands has none, and the
+	// host's paths still.
+	stdout, stderr, code = run(filepath.Join(base, "state without"), "--no-host-commands", "-c",
+		hostToolName+"; echo \"status $?\"; declare -F command_not_found_handle; echo \"status $?\"; "+
+			"mola host "+hostToolName+"; echo \"status $?\"; mola path .")
+	if code != 0 || stdout != "status 127\nstatus 1\nstatus 126\n"+hostWork+"\n" ||
+		!strings.Contains(stderr, hostToolName+": command not found") ||
+		!strings.Contains(stderr, "mola: this guest does not run the host's commands") {
+		t.Errorf("--no-host-commands: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
