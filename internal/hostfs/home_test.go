@@ -91,3 +91,63 @@ func TestPaths(t *testing.T) {
 		}
 	}
 }
+
+// A host program follows an absolute link that the guest made into another
+// mount, to a file and to a directory, as on Windows from the home into a
+// drive.
+func TestLinksAcrossMountsOnHost(t *testing.T) {
+	base := t.TempDir()
+	home, drive := filepath.Join(base, "home"), filepath.Join(base, "drive")
+	for _, dir := range []string{home, filepath.Join(drive, "dir")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if os.Symlink("probe", filepath.Join(base, "probe")) != nil {
+		t.Skip("host does not permit symlinks")
+	}
+	for name, content := range map[string]string{"file.txt": "file", filepath.Join("dir", "inner.txt"): "inner"} {
+		if err := os.WriteFile(filepath.Join(drive, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mounts := []Mount{{Guest: "/home/user", Host: home}, {Guest: "/mnt/d", Host: drive}}
+	s, err := Open(mounts[0], mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	user := virtiofs.Owner{UID: 1000, GID: 1000}
+	for name, target := range map[string]string{"file-link": "/mnt/d/file.txt", "dir-link": "/mnt/d/dir"} {
+		if err := s.Symlink(target, name, user); err != nil {
+			t.Fatalf("symlink %s: %v", name, err)
+		}
+		if got, err := s.Readlink(name); err != nil || got != target {
+			t.Errorf("readlink %s = %q, %v; want %q", name, got, err, target)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(home, "file-link")); err != nil || string(data) != "file" {
+		t.Errorf("the host reads the link to a file as %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, "dir-link", "inner.txt")); err != nil || string(data) != "inner" {
+		t.Errorf("the host reads through the link to a directory as %q, %v", data, err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(home, "dir-link")); err != nil || len(entries) != 1 {
+		t.Errorf("the host lists the link to a directory as %v, %v", entries, err)
+	}
+}
+
+func TestNTPath(t *testing.T) {
+	for p, want := range map[string]string{
+		`C:\Users\me`:          `\??\C:\Users\me`,
+		`d:\`:                  `\??\d:\`,
+		`\\server\share\x`:     `\??\UNC\server\share\x`,
+		`\\?\C:\very\long`:     `\??\C:\very\long`,
+		`\\?\UNC\server\share`: `\??\UNC\server\share`,
+		`relative\x`:           `relative\x`,
+	} {
+		if got := ntPath(p); got != want {
+			t.Errorf("ntPath(%q) = %q, want %q", p, got, want)
+		}
+	}
+}

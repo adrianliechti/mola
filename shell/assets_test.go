@@ -75,11 +75,13 @@ func TestGrowDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := f.Truncate(templateSize); err != nil {
-		t.Fatal(err)
-	}
+	// On Windows a file is sparse once it is marked so, which sparseFiles
+	// does: as roomette.Seed does, before the file is made long.
 	if !sparseFiles(f) {
 		t.Skip("the file system has no sparse files")
+	}
+	if err := f.Truncate(templateSize); err != nil {
+		t.Fatal(err)
 	}
 	used, free, err := diskSpace(f)
 	if err != nil || used > 1<<20 || free <= 0 {

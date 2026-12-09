@@ -93,16 +93,36 @@ func (s *Share) Symlink(target, name string, as virtiofs.Owner) error {
 			return virtiofs.EINVAL
 		}
 		target = host
-		if runtime.GOOS == "windows" && m.Guest == s.mount.Guest {
-			// A relative NTFS link works for both files and directories.
-			rel, err := filepath.Rel(filepath.Join(s.mount.Host, filepath.FromSlash(path.Dir(name))), host)
-			if err != nil {
-				return err
+		if runtime.GOOS == "windows" {
+			if m.Guest != s.mount.Guest {
+				target = ntPath(host)
+			} else {
+				// A relative NTFS link works for both files and directories.
+				rel, err := filepath.Rel(filepath.Join(s.mount.Host, filepath.FromSlash(path.Dir(name))), host)
+				if err != nil {
+					return err
+				}
+				target = rel
 			}
-			target = rel
 		}
 	}
 	return s.Dir.Symlink(target, name, as)
+}
+
+// ntPath is the NT path of an absolute Windows path, as a link that the
+// share makes needs it: os.Root writes a link's target as it is given, and
+// Windows follows an absolute one only as an NT path, such as \??\C:\x for
+// C:\x. Readlink gives the drive's path back.
+func ntPath(p string) string {
+	switch {
+	case strings.HasPrefix(p, `\\?\`):
+		return `\??\` + p[len(`\\?\`):]
+	case strings.HasPrefix(p, `\\`):
+		return `\??\UNC\` + p[len(`\\`):]
+	case len(p) >= 2 && p[1] == ':':
+		return `\??\` + p
+	}
+	return p
 }
 
 func (s *Share) Readlink(name string) (string, error) {
