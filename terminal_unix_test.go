@@ -14,19 +14,11 @@ import (
 	"github.com/creack/pty"
 )
 
-func TestInteractiveBash(t *testing.T) {
-	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("PS1='mola-test> '\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := guestCommand(t, t.TempDir(), home)
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 30, Cols: 90})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
+// terminal returns what a test does at a terminal: wait for output that
+// ends in a text, and type.
+func terminal(t *testing.T, f *os.File) (expect, send func(string)) {
 	r := bufio.NewReader(f)
-	expect := func(want string) {
+	expect = func(want string) {
 		t.Helper()
 		var b strings.Builder
 		for {
@@ -40,12 +32,27 @@ func TestInteractiveBash(t *testing.T) {
 			}
 		}
 	}
-	send := func(s string) {
+	send = func(s string) {
 		t.Helper()
 		if _, err := f.WriteString(s); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return expect, send
+}
+
+func TestInteractiveBash(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("PS1='mola-test> '\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := guestCommand(t, t.TempDir(), home)
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 30, Cols: 90})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	expect, send := terminal(t, f)
 	expect("mola-test> ")
 	send("stty size\r")
 	expect("30 90\r\n")
@@ -74,6 +81,62 @@ func TestInteractiveBash(t *testing.T) {
 	expect("mola-test> ")
 	send("printf 'OUTER-%s\\n' ready\r")
 	expect("OUTER-ready\r\n")
+	expect("mola-test> ")
+	send("exit 23\r")
+	err = cmd.Wait()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 23 {
+		t.Fatalf("terminal exit: %v", err)
+	}
+}
+
+// A host command at a terminal has a terminal of the host's: with the
+// guest terminal's size, also when that changes, with each key as it is
+// pressed, and with Ctrl-C as its interrupt. In the background it has
+// none, and does not stop for the terminal's input. The guest's terminal
+// is afterwards as it was.
+func TestHostCommandTerminal(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("PS1='mola-test> '\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := guestCommand(t, t.TempDir(), home)
+	cmd.Env = append(cmd.Env, hostTool(t))
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 30, Cols: 90})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	expect, send := terminal(t, f)
+	expect("mola-test> ")
+	send("mola-test-tool terminal\r")
+	expect("terminal 30 90 TERM=xterm\r\n")
+	expect("mola-test> ")
+	send("mola-test-tool resize\r")
+	expect("READY\r\n")
+	if err = pty.Setsize(f, &pty.Winsize{Rows: 42, Cols: 110}); err != nil {
+		t.Fatal(err)
+	}
+	expect("NOW terminal 42 110\r\n")
+	expect("mola-test> ")
+	send("mola-test-tool key\r")
+	expect("PRESS\r\n")
+	send("k")
+	expect("KEY \"k\"\r\n")
+	expect("mola-test> ")
+	send("mola-test-tool sleep\r")
+	expect("SLEEPING\r\n")
+	send("\x03")
+	expect("mola-test> ")
+	send("printf 'STATUS-%d\\n' \"$?\"\r")
+	expect("STATUS-130\r\n")
+	expect("mola-test> ")
+	send("mola-test-tool terminal 2>/dev/null & wait $!; printf 'BACKGROUND-%d\\n' \"$?\"\r")
+	expect("no terminal TERM=")
+	expect("BACKGROUND-7\r\n")
+	expect("mola-test> ")
+	send("stty -a | grep -o 'icanon\\| echo ' | tr -d '\\n '; echo -AS-BEFORE\r")
+	expect("icanonecho-AS-BEFORE\r\n")
 	expect("mola-test> ")
 	send("exit 23\r")
 	err = cmd.Wait()

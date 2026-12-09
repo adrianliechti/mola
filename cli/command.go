@@ -22,24 +22,27 @@ func QuietLogs() {
 	logrus.SetOutput(io.Discard)
 }
 
-const usage = `Usage: %[1]s [--home HOST_DIR] [--no-drives] [--cd GUEST_DIR] [COMMAND [ARG...]]
+const usage = `Usage: %[1]s [--home HOST_DIR] [--no-drives] [--no-host-commands] [--cd GUEST_DIR] [COMMAND [ARG...]]
        %[1]s [OPTIONS] -c 'BASH SCRIPT' [ARG...]
        %[1]s [OPTIONS] --exec COMMAND [ARG...]
 
 Start Debian Bash with the host home mounted at /home/user and, on
 Windows, local drives at /mnt/c, /mnt/d, and so on.
 With no command, Bash reads from the terminal or standard input.
---home DIR     Share another directory as the guest home.
---no-drives    Do not mount Windows drives.
---cd DIR       Start in an absolute Linux directory.
---cpus N       Start the guest with N CPUs (MOLA_CPUS).
---memory SIZE  Start the guest with SIZE of memory, such as 8G (MOLA_MEMORY).
---disk SIZE    Let the disk grow to SIZE, such as 256G (MOLA_DISK).
---             End launcher option processing.`
+A command that Debian does not have runs on the host, if the host has it.
+--home DIR          Share another directory as the guest home.
+--no-drives         Do not mount Windows drives.
+--no-host-commands  Do not run the host's commands from Debian.
+--cd DIR            Start in an absolute Linux directory.
+--cpus N            Start the guest with N CPUs (MOLA_CPUS).
+--memory SIZE       Start the guest with SIZE of memory, such as 8G (MOLA_MEMORY).
+--disk SIZE         Let the disk grow to SIZE, such as 256G (MOLA_DISK).
+--                  End launcher option processing.`
 
 type options struct {
 	home     string
 	noDrives bool
+	noHost   bool
 	dir      string
 	cpus     int
 	memory   int64
@@ -55,6 +58,9 @@ func parse(args []string) (options, error) {
 			return o, errHelp
 		case "--no-drives":
 			o.noDrives = true
+			args = args[1:]
+		case "--no-host-commands":
+			o.noHost = true
 			args = args[1:]
 		case "--home", "--cd":
 			if len(args) < 2 || args[1] == "" {
@@ -159,6 +165,9 @@ func (c Command) Run(ctx context.Context, args []string) (int, error) {
 	}
 	if o.noDrives {
 		c.Config.DisableDrives = true
+	}
+	if o.noHost {
+		c.Config.DisableHostCommands = true
 	}
 	if o.dir != "" {
 		c.Config.Dir = o.dir

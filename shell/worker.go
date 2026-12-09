@@ -159,6 +159,9 @@ func launchWorker(ctx context.Context, mode worker.Mode, state string, settings 
 		if settings.DisableDrives {
 			args = append(args, "--no-drives")
 		}
+		if settings.DisableHost {
+			args = append(args, "--no-host-commands")
+		}
 		r, w, err := os.Pipe()
 		if err != nil {
 			return err

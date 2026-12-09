@@ -14,6 +14,12 @@ trap 'printf "error at line %d\n" "$LINENO" >&6' EXIT
 IFS= read -r -d '' config <&6
 eval "$config"
 export XDG_RUNTIME_DIR=/run/user/1000 BROWSER=xdg-open LANG=${LANG:-C.UTF-8}
+if [[ -x /usr/local/lib/mola/host ]]; then
+    # Bash calls this for a command that Debian does not have, here and in
+    # every Bash below: the host may have it.
+    command_not_found_handle() { exec /usr/local/lib/mola/host --not-found "$@"; }
+    export -f command_not_found_handle
+fi
 # A host locale that Debian lacks, such as macOS's LC_CTYPE=UTF-8, would make
 # programs warn on every start. C.UTF-8 keeps the UTF-8 character set.
 available=$(locale -a 2>/dev/null)

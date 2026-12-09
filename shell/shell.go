@@ -25,6 +25,11 @@ type Config struct {
 	// mounted read-write at /mnt/c, /mnt/d, and so on. Other hosts have no
 	// drives to mount.
 	DisableDrives bool
+	// DisableHostCommands keeps the guest from running the host's
+	// commands. Otherwise a command that Debian does not have is looked
+	// for on the host's PATH and runs there, in the host's path of the
+	// guest's directory, with the guest command's input and output.
+	DisableHostCommands bool
 	// Dir is the absolute Linux working directory. By default Run maps the
 	// host working directory into the home or a drive, falling back to
 	// /home/user.
