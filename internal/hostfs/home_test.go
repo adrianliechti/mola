@@ -132,6 +132,10 @@ func TestLinksAcrossMountsOnHost(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(home, "dir-link", "inner.txt")); err != nil || string(data) != "inner" {
 		t.Errorf("the host reads through the link to a directory as %q, %v", data, err)
 	}
+	// On Windows a link is a file link or a directory link, and os.Root,
+	// which the share links with, makes a directory link only for a
+	// relative target in the root: Windows opens a file link to a directory
+	// as a file, which it does not list.
 	if entries, err := os.ReadDir(filepath.Join(home, "dir-link")); err != nil || len(entries) != 1 {
 		t.Errorf("the host lists the link to a directory as %v, %v", entries, err)
 	}
