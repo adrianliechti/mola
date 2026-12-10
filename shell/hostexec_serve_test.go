@@ -497,10 +497,9 @@ func TestHostCommandOrphan(t *testing.T) {
 	}
 }
 
-// A program at a terminal in the guest has a terminal of the host's on
-// macOS and Linux: of the guest terminal's size and kind, also when its
-// size changes, with each key as it is pressed, and Ctrl-C as its
-// interrupt. Windows runs it with pipes.
+// A host program gets the guest terminal's size, resize events, raw keys
+// and interrupts. ConPTY may paint with cursor movements or omit a final
+// newline, so match visible text independently of the line ending.
 func TestHostCommandTerminal(t *testing.T) {
 	s := startHostServer(t)
 	tty := func(args ...string) (*hostCall, *bufio.Reader) {
@@ -510,48 +509,53 @@ func TestHostCommandTerminal(t *testing.T) {
 		c := s.call(t, req)
 		return c, bufio.NewReader(c.out)
 	}
-	if runtime.GOOS == "windows" {
-		c, out := tty("terminal")
-		if c.reply != "pipes" {
-			t.Fatalf("reply %q, want pipes", c.reply)
-		}
-		c.in.Close()
-		c.expect(out, "no terminal TERM="+os.Getenv("TERM")+"\n")
-		if status := c.exit(); status != 0 {
-			t.Errorf("exit %d", status)
-		}
-		return
-	}
-
 	c, out := tty("terminal")
 	if c.reply != "tty" {
 		t.Fatalf("reply %q, want tty", c.reply)
 	}
-	c.expect(out, "terminal 30 90 TERM=xterm-mola\r\n")
+	c.expect(out, "terminal 30 90 TERM=xterm-mola")
 	if status := c.exit(); status != 0 {
 		t.Errorf("terminal: exit %d", status)
 	}
 
+	c, _ = tty("args", `two "words"\`, "Grüezi")
+	stdout, stderr, status := c.finish("")
+	for _, want := range []string{strconv.Quote(`two "words"\`), "Grüezi", "the host program's error"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("terminal output %q lacks %q", stdout, want)
+		}
+	}
+	if stderr != "" || status != 7 {
+		t.Errorf("terminal args: stderr %q, exit %d", stderr, status)
+	}
+
 	c, out = tty("resize")
-	c.expect(out, "READY\r\n")
+	c.expect(out, "READY")
 	fmt.Fprintf(c.control, "size %d %d\n", 42, 110)
-	c.expect(out, "NOW terminal 42 110\r\n")
+	c.expect(out, "NOW terminal 42 110")
 	if status := c.exit(); status != 0 {
 		t.Errorf("resize: exit %d", status)
 	}
 
 	c, out = tty("key")
-	c.expect(out, "PRESS\r\n")
+	c.expect(out, "PRESS")
 	c.in.Write([]byte("k"))
-	c.expect(out, "KEY \"k\"\r\n")
+	c.expect(out, "KEY \"k\"")
 	if status := c.exit(); status != 0 {
 		t.Errorf("key: exit %d", status)
 	}
 
 	c, out = tty("sleep")
-	c.expect(out, "SLEEPING\r\n")
+	c.expect(out, "SLEEPING")
 	c.in.Write([]byte{3})
 	if status := c.exit(); status != 128+2 {
 		t.Errorf("Ctrl-C: exit %d, want %d", status, 128+2)
+	}
+
+	c, out = tty("sleep")
+	c.expect(out, "SLEEPING")
+	c.control.Close()
+	if _, err := io.Copy(io.Discard, out); err != nil {
+		t.Fatalf("terminal after disconnect: %v", err)
 	}
 }

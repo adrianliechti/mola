@@ -31,7 +31,9 @@ if [[ -t 0 ]]; then
     read -r _ _ _ _ group _ _ foreground _ < /proc/self/stat
     if [[ $group != "$foreground" ]]; then
         input=no
-    elif [[ -t 1 ]]; then
+    # The host terminal combines stdout and stderr. Use separate streams
+    # when either was redirected so diagnostics reach their destination.
+    elif [[ -t 1 && -t 2 ]]; then
         terminal=yes
         read -r rows cols < <(stty size) || rows=0 cols=0
     fi

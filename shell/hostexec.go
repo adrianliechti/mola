@@ -52,7 +52,7 @@ const hostCommandGrace = time.Second
 // hostRequest is one command for the host.
 type hostRequest struct {
 	Dir      string // the guest's working directory
-	Terminal bool   // the guest's command has a terminal for input and output
+	Terminal bool   // the guest's command has a terminal for all three streams
 	Rows     uint16
 	Cols     uint16
 	Term     string
@@ -305,6 +305,7 @@ func readHostStream(c net.Conn) (token string, stream int, err error) {
 type hostTerminal interface {
 	io.ReadWriteCloser
 	Resize(rows, cols uint16)
+	wait(*exec.Cmd) int
 }
 
 // runHostCommand runs one command and closes its streams.
@@ -391,8 +392,14 @@ func runHostCommand(ctx context.Context, streams [hostStreamCount]net.Conn, moun
 		}
 	}()
 	exited := make(chan struct{})
+	var status int
 	go func() {
-		_ = cmd.Wait()
+		if terminal != nil {
+			status = terminal.wait(cmd)
+		} else {
+			_ = cmd.Wait()
+			status = hostExitCode(cmd.ProcessState)
+		}
 		close(exited)
 	}()
 	select {
@@ -409,7 +416,7 @@ func runHostCommand(ctx context.Context, streams [hostStreamCount]net.Conn, moun
 	}
 	streams[hostOutput].Close()
 	streams[hostError].Close()
-	fmt.Fprintf(control, "exit %d\n", exitStatus(hostExitCode(cmd.ProcessState)))
+	fmt.Fprintf(control, "exit %d\n", exitStatus(status))
 }
 
 // endHostCommand ends a program whose guest command is gone: it is asked

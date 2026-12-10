@@ -18,6 +18,11 @@ func prepareHostCommand(cmd *exec.Cmd) {
 
 type ptyTerminal struct{ *os.File }
 
+func (t ptyTerminal) wait(cmd *exec.Cmd) int {
+	_ = cmd.Wait()
+	return hostExitCode(cmd.ProcessState)
+}
+
 func (t ptyTerminal) Resize(rows, cols uint16) {
 	_ = pty.Setsize(t.File, &pty.Winsize{Rows: rows, Cols: cols})
 }
