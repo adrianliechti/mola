@@ -1,5 +1,5 @@
 #!/bin/bash
-# mola: what the host does for Debian by name: it runs its commands, and
+# mola: what the host does for the guest by name: it runs its commands, and
 # tells its paths.
 usage() {
     cat <<'END'
@@ -8,8 +8,8 @@ Usage: mola host COMMAND [ARG...]
 
   host   Run the host's command as this one: with this command's input,
          output and exit status, in the host's directory for this one.
-  path   Print the host's path of each Debian path.
-           -g, --guest   Print Debian's path of each host path.
+  path   Print the host's path of each guest path.
+           -g, --guest   Print the guest's path of each host path.
            -m, --mixed   Print a Windows path with forward slashes.
 END
 }

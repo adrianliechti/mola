@@ -13,7 +13,7 @@ import (
 	"github.com/adrianliechti/mola/shell"
 )
 
-const usage = `Usage: %[1]s [--home HOST_DIR] [--no-drives] [--no-host-commands] [--cd GUEST_DIR] [COMMAND [ARG...]]
+const usage = `Usage: %[1]s [--distro IMAGE] [--home HOST_DIR] [--no-drives] [--no-host-commands] [--cd GUEST_DIR] [COMMAND [ARG...]]
        %[1]s [OPTIONS] -c 'BASH SCRIPT' [ARG...]
        %[1]s [OPTIONS] --exec COMMAND [ARG...]
 
@@ -21,6 +21,8 @@ Start Debian Bash with the host home mounted at /home/user and, on
 Windows, local drives at /mnt/c, /mnt/d, and so on.
 With no command, Bash reads from the terminal or standard input.
 A command that Debian does not have runs on the host, if the host has it.
+--distro IMAGE      Boot the image file IMAGE in place of Debian, such as
+                    rhel.erofs.zst for Rocky Linux (MOLA_DISTRO).
 --home DIR          Share another directory as the guest home.
 --no-drives         Do not mount Windows drives.
 --no-host-commands  Do not run the host's commands from Debian.
@@ -31,6 +33,7 @@ A command that Debian does not have runs on the host, if the host has it.
 --                  End launcher option processing.`
 
 type options struct {
+	distro   string
 	home     string
 	noDrives bool
 	noHost   bool
@@ -53,6 +56,12 @@ func parse(args []string) (options, error) {
 		case "--no-host-commands":
 			o.noHost = true
 			args = args[1:]
+		case "--distro":
+			if len(args) < 2 || args[1] == "" {
+				return o, errors.New("--distro needs an image file")
+			}
+			o.distro = args[1]
+			args = args[2:]
 		case "--home", "--cd":
 			if len(args) < 2 || args[1] == "" {
 				return o, fmt.Errorf("%s needs a directory", args[0])
@@ -150,6 +159,9 @@ func (c Command) Run(ctx context.Context, args []string) (int, error) {
 	}
 	if err != nil {
 		return 2, err
+	}
+	if o.distro != "" {
+		c.Config.Distro = o.distro
 	}
 	if o.home != "" {
 		c.Config.HomeDir = o.home

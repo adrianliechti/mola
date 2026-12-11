@@ -3,7 +3,6 @@ package shell
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -101,7 +100,7 @@ func (g *guest) session(request sessionRequest, in io.Reader, ch ssh.Channel, re
 	defer streams.Close()
 	control, err := g.sockets.Dial(ctx, guestSessionPort)
 	if err != nil {
-		return 1, fmt.Errorf("start Debian session: %w", err)
+		return 1, fmt.Errorf("start %s session: %w", g.system, err)
 	}
 	defer control.Close()
 	stop := context.AfterFunc(ctx, func() {
@@ -110,7 +109,7 @@ func (g *guest) session(request sessionRequest, in io.Reader, ch ssh.Channel, re
 	})
 	defer stop()
 	if _, err := fmt.Fprintln(control, streams.Port()); err != nil {
-		return 1, fmt.Errorf("start Debian session: %w", err)
+		return 1, fmt.Errorf("start %s session: %w", g.system, err)
 	}
 
 	// The guest reports once, when the command has exited or the session
@@ -129,11 +128,11 @@ func (g *guest) session(request sessionRequest, in io.Reader, ch ssh.Channel, re
 		code, numErr := strconv.Atoi(line)
 		switch {
 		case err != nil:
-			status <- result{err: fmt.Errorf("read Debian session status: %w", err)}
+			status <- result{err: fmt.Errorf("read %s session status: %w", g.system, err)}
 		case failed:
-			status <- result{err: fmt.Errorf("Debian session setup failed %s", message)}
+			status <- result{err: fmt.Errorf("%s session setup failed %s", g.system, message)}
 		case numErr != nil || code < 0 || code > 255:
-			status <- result{err: errors.New("Debian session setup failed")}
+			status <- result{err: fmt.Errorf("%s session setup failed", g.system)}
 		default:
 			status <- result{code: code}
 		}
@@ -157,7 +156,7 @@ func (g *guest) session(request sessionRequest, in io.Reader, ch ssh.Channel, re
 	}
 	streams.Close()
 	if _, err := io.WriteString(control, request.config()+"\x00"); err != nil {
-		return 1, fmt.Errorf("start Debian session: %w", err)
+		return 1, fmt.Errorf("start %s session: %w", g.system, err)
 	}
 
 	go func() {

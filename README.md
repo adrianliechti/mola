@@ -1,6 +1,6 @@
 # mola
 
-Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots an ARM64 Debian guest using the Roomette runtime. Your host home is mounted read-write at `/home/user`. On Windows, local drives are also mounted read-write at `/mnt/c`, `/mnt/d`, and so on. Files you create, edit, rename, or delete there change immediately on the host.
+Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots an ARM64 Debian guest using the Roomette runtime, or another distro's image from a file, such as [Rocky Linux 10](#rocky-linux). Your host home is mounted read-write at `/home/user`. On Windows, local drives are also mounted read-write at `/mnt/c`, `/mnt/d`, and so on. Files you create, edit, rename, or delete there change immediately on the host.
 
 ## Build and run
 
@@ -67,9 +67,10 @@ printf 'hello\n' | ./mola -- tr a-z A-Z
 ./mola --cd /tmp
 ./mola --home .
 ./mola --cpus 4 --memory 8G --disk 256G
+./mola --distro shell/assets/rhel.erofs.zst
 ```
 
-Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`, and `--no-host-commands` to keep Debian from [running the host's commands](#run-the-hosts-commands). Use `--cpus`, `--memory`, and `--disk` to size the guest. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
+Use `--distro IMAGE` to boot an image file in place of the embedded Debian, such as [Rocky Linux](#rocky-linux)'s. Use `--home DIR` to mount a specific host directory as the guest home. Use `--no-drives` to keep Windows drives out of `/mnt`, and `--no-host-commands` to keep Debian from [running the host's commands](#run-the-hosts-commands). Use `--cpus`, `--memory`, and `--disk` to size the guest. Terminal sessions support Bash history, job control, and window resizing. Piped commands preserve stdin, stdout, stderr, and the guest exit code.
 
 The home and drive mounts are virtio-fs shares that access files with the host account's permissions. Debian asks the host about a file again after a second, so a change that a host program makes shows up within that time, and it keeps what it has read of a file until the file's modification time or size changes. Directory listings skip protected Windows profile junctions such as `Application Data`. Filename case and available permission bits follow the host filesystem. Mola mounts fixed, removable, and RAM drives that are readable when the guest boots. It skips network and optical drives. Absolute symlinks between the home and the drives are translated in both directions.
 
@@ -79,15 +80,16 @@ Debian files outside the mounted home and temporary filesystems persist on a dis
 
 To start Debian over from the image, run `sudo kw-overlay discard debian` and exit every session. The next start sets the changes aside in `/data/distros/debian/discarded-TIME`, and deleting that directory gives its space back to the host. Deleting `data.ext4` while no session runs starts over with an empty disk.
 
-Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, host command setting, Debian image, CPUs, and memory. Set `MOLA_HOME` to a different directory for a separate guest.
+Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, host command setting, image, CPUs, and memory. Set `MOLA_HOME` to a different directory for a separate guest.
 
 | Setting | Purpose |
 | --- | --- |
 | `MOLA_HOME` | Override the default `.mola` directory in your user profile for the writable guest disk and session state. |
+| `MOLA_DISTRO` | An image file to boot in place of the embedded Debian, such as `rhel.erofs.zst`: compressed as `build.sh` makes it, or an uncompressed erofs. |
 | `MOLA_CPUS` | The guest's CPUs, from 1 to 16. |
 | `MOLA_MEMORY` | The guest's memory, such as `8G`, from 64 MiB to 128 GiB. |
 | `MOLA_DISK` | The most that the disk grows to, such as `256G`, at least 4 GiB. |
-| `ROOMETTE_DISTRO` | Use an existing compatible image: a `debian.erofs.zst` as `build.sh` makes it, or an uncompressed `debian.erofs`. |
+| `ROOMETTE_DISTRO` | Roomette's name for `MOLA_DISTRO`, which comes first. |
 | `ROOMETTE_KERNEL` | Override the embedded kernel bundle. |
 | `ROOMETTE_DIR` | Load the kernel from a Roomette checkout's `bundle/roomette.wasm`. |
 
@@ -180,9 +182,32 @@ A relative path is made absolute first, and a link of Debian's is followed. With
 
 `xdg-open` in Debian opens an `http`, `https`, or `mailto` link in the host's default application. It opens files and directories in the shared home and drives the same way, so `xdg-open .` shows the current directory in Finder or Explorer. `BROWSER` is set to `xdg-open` for programs that read it, such as Python's `webbrowser`. Files outside the shared directories and other kinds of links are refused.
 
+## Rocky Linux
+
+Mola can boot [Rocky Linux 10](https://rockylinux.org), a rebuild of Red Hat Enterprise Linux 10, from an image file. The executable embeds only Debian. The repository has the Rocky image, `shell/assets/rhel.erofs.zst` (about 75 MB), so point Mola at it:
+
+```sh
+./mola --distro shell/assets/rhel.erofs.zst
+```
+
+To use the image outside the repository, copy that one file. Docker rebuilds it, as [below](#rebuild-the-bundled-assets).
+
+`MOLA_DISTRO` names the image for every guest that a shell starts, and `distro` in the state directory's [config file](#cpus-memory-and-disk) for that directory's guest, relative to it or with `~` to your home: `distro = ~/images/rhel.erofs.zst`. A flag comes before the variable, and the variable before the file. Mola's messages call an image file's system Linux. The home, the drives, the shared `localhost`, the host's commands, `mola path` and `xdg-open` work as they do with Debian.
+
+The image is Rocky's `rockylinux:10-minimal` with `dnf` and the command-line tools that the Debian image has, Perl among them, less `htop`. It differs from Debian where RHEL does:
+
+- `sudo dnf install PACKAGE` installs from Rocky's BaseOS and AppStream repositories. The image keeps no package metadata, so the first `dnf` command downloads it to the data disk. Weak dependencies and documentation are left out, as recommends and documentation are in Debian. `microdnf` is there too.
+- EPEL has what RHEL leaves out, such as `htop`: `sudo dnf config-manager --set-enabled crb` and `sudo dnf install epel-release`.
+- The `user` account is in the `wheel` group, with passwordless `sudo`.
+- The host's certificate authorities are in `/etc/pki/ca-trust/source/anchors`, and `update-ca-trust` runs at a start when they changed. The bundle for Node.js and Python's `certifi` is `/etc/pki/tls/certs/ca-bundle.crt`.
+- Nothing runs systemd, and RHEL's packages start their services only through it: start an installed service's daemon yourself.
+- RHEL's Bash reads `/etc/bashrc` only when `~/.bashrc` does, and the home is the host's. A session's Bash reads it first, then `~/.bashrc`, as Debian's reads `/etc/bash.bashrc`, so it has Mola's prompt.
+
+The data disk keeps Rocky Linux's changes apart from Debian's, in `/data/distros/rocky`: `sudo kw-overlay discard rocky` starts Rocky Linux over. A state directory has one guest at a time, which keeps its image until its last session exits, so to switch between Debian and Rocky Linux, exit every session first, or give each its own `MOLA_HOME`.
+
 ## Kubernetes
 
-[`examples/kubernetes/kube.sh`](examples/kubernetes/kube.sh) runs a Kubernetes cluster of one node in Debian, set up with kubeadm: containerd and runc, the kubelet, and the bridge plugin for the pods' network. Debian has no systemd here, so the script starts containerd and the kubelet itself, and the cluster runs for as long as the script does.
+[`examples/kubernetes/kube.sh`](examples/kubernetes/kube.sh) runs a Kubernetes cluster of one node in Debian (not Rocky Linux), set up with kubeadm: containerd and runc, the kubelet, and the bridge plugin for the pods' network. Debian has no systemd here, so the script starts containerd and the kubelet itself, and the cluster runs for as long as the script does.
 
 kubeadm needs 2 CPUs and 1700 MB of memory, more than a small host's defaults may give the guest. Ask for them in the config file ([CPUs, memory, and disk](#cpus-memory-and-disk)), which every session of the guest reads, rather than with flags, which each session would need:
 
@@ -219,7 +244,11 @@ On a 4-core x86-64 host, with 2 CPUs and 4 GiB, the first `up` in a new guest to
 
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other CPUs, one that joins with a higher disk limit, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, `xdg-open`, and the host's commands. On macOS and Linux this also tests interactive Bash and a host command in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other CPUs, one that joins with a higher disk limit, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, `xdg-open`, and the host's commands. On macOS and Linux this also tests interactive Bash, its prompt, and a host command in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots. `MOLA_TEST_DISTRO`, an absolute path, has the tests boot an image file instead, and check the Rocky Linux image as they check Debian's:
+
+```sh
+MOLA_TEST_DISTRO=$PWD/shell/assets/rhel.erofs.zst go test ./...
+```
 
 ### Continuous integration
 
@@ -229,11 +258,18 @@ The host's side of each system is also tested without a guest: the host's comman
 
 ## Rebuild the bundled assets
 
-`shell/assets/Dockerfile` builds the Debian image from the official `debian:trixie-slim` image for ARM64 and Debian packages from snapshot.debian.org. Both are pinned, so a rebuild produces the same file. The slim image leaves out documentation, man pages, and translations. On top of it the build adds the command-line tools, the `user` account with passwordless `sudo`, and the APT settings described above. To add a package, put its name in `PACKAGES`. To pick up newer packages, move `DEBIAN_SNAPSHOT` to a later date.
+`shell/assets/debian.Dockerfile` builds the Debian image from the official `debian:trixie-slim` image for ARM64 and the newest packages from Debian's mirrors. The slim image leaves out documentation, man pages, and translations. On top of it the build adds the command-line tools, the `user` account with passwordless `sudo`, and the APT settings described above. To add a package, put its name in `PACKAGES`.
 
-`build.sh` runs the build with Docker, compresses the image with Roomette's `zdisk`, and writes `debian.erofs.zst` and its checksum. The image itself is an erofs without compression: Mola decompresses what the guest reads, and `zstd -d` gives the image back. The kernel is the one embedded in the pinned Roomette module, so updating Roomette with `go get` updates it too. Docker must be able to run ARM64 Linux programs, which it does natively on Apple silicon and ARM64 Linux and through emulation elsewhere.
+`build.sh` runs the build with Docker, compresses the image with Roomette's `zdisk`, and writes `debian.erofs.zst` and its checksum. Each build pulls the newest base image and skips Docker's cache, so it picks up the newest packages, security updates included, and two builds differ. To update the image, rebuild it and commit it with its checksum. The image itself is an erofs without compression: Mola decompresses what the guest reads, and `zstd -d` gives the image back. The kernel is the one embedded in the pinned Roomette module, so updating Roomette with `go get` updates it too. Docker must be able to run ARM64 Linux programs, which it does natively on Apple silicon and ARM64 Linux and through emulation elsewhere.
 
 ```sh
 shell/assets/build.sh
 go test ./...
+```
+
+`shell/assets/rhel.Dockerfile` builds the Rocky Linux image in the same way, from the newest official `rockylinux/rockylinux:10-minimal` image for ARM64 and the newest packages from Rocky's mirrors. A rebuild after Rocky publishes a new minor release, such as 10.4, moves the image to it. To add a package, put its name in `PACKAGES`. Commit the rebuilt image with its checksum, `rhel.erofs.zst.sha256`.
+
+```sh
+shell/assets/build.sh rhel
+MOLA_TEST_DISTRO=$PWD/shell/assets/rhel.erofs.zst go test ./...
 ```

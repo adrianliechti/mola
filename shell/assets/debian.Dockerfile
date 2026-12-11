@@ -6,18 +6,19 @@
 #
 # The root is the official debian:trixie-slim for arm64, which leaves out
 # documentation, man pages and translations, with the packages below added
-# from snapshot.debian.org at DEBIAN_SNAPSHOT. Both are pinned, and no file
-# is newer than the snapshot, so a rebuild makes the same image.
+# from Debian's mirrors. build.sh pulls the newest debian:trixie-slim and
+# builds without Docker's cache, so the image has the newest packages of
+# the release, security updates included. No file is newer than the build's
+# start, SOURCE_DATE_EPOCH.
 
-ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-ARG DEBIAN_SNAPSHOT=20261130T000000Z
+ARG DEBIAN_IMAGE=debian:trixie-slim
 
 # The packages on top of debian:trixie-slim, without their recommends.
 # libatomic1 lets the official Node.js builds run.
 ARG PACKAGES="ca-certificates curl wget sudo less procps iproute2 htop tmux vim-tiny unzip xz-utils zstd libatomic1"
 
 FROM --platform=linux/arm64 ${DEBIAN_IMAGE} AS rootfs
-ARG DEBIAN_SNAPSHOT PACKAGES SOURCE_DATE_EPOCH
+ARG PACKAGES SOURCE_DATE_EPOCH
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 # Roomette names the distro's state on the data disk after kw-distro. Mola
@@ -52,17 +53,9 @@ EOF
 # The script expands its variables itself: the delimiter is quoted.
 RUN <<"EOF"
 set -euo pipefail
-sources=/etc/apt/sources.list.d/debian.sources
-cp "$sources" /tmp/debian.sources
-sed -i -e "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/$DEBIAN_SNAPSHOT|" \
-    -e "s|http://deb.debian.org/debian|http://snapshot.debian.org/archive/debian/$DEBIAN_SNAPSHOT|" "$sources"
-grep -q snapshot.debian.org/archive/debian/ "$sources"
-snapshot=(-o Acquire::Check-Valid-Until=false -o Acquire::Retries=5)
-apt-get "${snapshot[@]}" update
-DEBIAN_FRONTEND=noninteractive apt-get "${snapshot[@]}" -y upgrade
-DEBIAN_FRONTEND=noninteractive apt-get "${snapshot[@]}" -y install $PACKAGES
-# The guest uses Debian's mirrors, not the snapshot.
-mv /tmp/debian.sources "$sources"
+apt-get -o Acquire::Retries=5 update
+DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -y upgrade
+DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -y install $PACKAGES
 
 # Package scripts ask nothing, also without a terminal. An installed
 # service starts, as on a Debian system, and runs as long as the session
@@ -88,7 +81,7 @@ PROMPT
 useradd --uid 1000 --user-group --groups sudo,users --shell /bin/bash --home-dir /home/user --no-create-home user
 install -d -o user -g user -m 755 /home/user
 
-echo "debian-$(cat /etc/debian_version)-${DEBIAN_SNAPSHOT%%T*}" > /usr/lib/kw-image
+echo "debian-$(cat /etc/debian_version)-$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%dT%H%M%SZ)" > /usr/lib/kw-image
 
 # Nothing that differs between builds or that apt fetches again: the
 # package lists, apt's caches, logs and backups. Directories stay.
@@ -97,15 +90,13 @@ rm -f /var/cache/ldconfig/aux-cache /var/lib/dpkg/*-old /var/cache/debconf/*-old
 EOF
 
 # mkfs.erofs from the same Debian release reads the root in place, with its
-# owners and modes, and no file is newer than the snapshot. Roomette finds
-# the image by its kwroot label. The image is not compressed: the guest's
-# kernel reads it as it is, and Mola keeps it compressed on the host.
+# owners and modes, and no file is newer than the build's start. Roomette
+# finds the image by its kwroot label. The image is not compressed: the
+# guest's kernel reads it as it is, and Mola keeps it compressed on the host.
 FROM ${DEBIAN_IMAGE} AS erofs
-ARG DEBIAN_SNAPSHOT SOURCE_DATE_EPOCH
-RUN sed -i -e "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/$DEBIAN_SNAPSHOT|" \
-        -e "s|http://deb.debian.org/debian|http://snapshot.debian.org/archive/debian/$DEBIAN_SNAPSHOT|" /etc/apt/sources.list.d/debian.sources && \
-    apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 update && \
-    apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 -y install --no-install-recommends erofs-utils
+ARG SOURCE_DATE_EPOCH
+RUN apt-get -o Acquire::Retries=5 update && \
+    apt-get -o Acquire::Retries=5 -y install --no-install-recommends erofs-utils
 RUN --mount=type=bind,from=rootfs,target=/rootfs \
     mkfs.erofs --quiet --workers=1 -b4096 -Lkwroot \
         -T"$SOURCE_DATE_EPOCH" -U00000000-0000-0000-0000-000000000000 /debian.erofs /rootfs && \

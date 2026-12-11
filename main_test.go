@@ -129,6 +129,27 @@ func hostToolMain() {
 	os.Exit(7)
 }
 
+// testDistro is the image file that the tests' guests boot in place of the
+// embedded Debian: MOLA_TEST_DISTRO, an absolute path, such as an image
+// that shell/assets/build.sh made. testSystem names the guest's system as
+// mola's messages do.
+func testDistro(t *testing.T) string {
+	t.Helper()
+	distro := os.Getenv("MOLA_TEST_DISTRO")
+	if distro != "" && !filepath.IsAbs(distro) {
+		t.Fatalf("MOLA_TEST_DISTRO is %q, not an absolute path", distro)
+	}
+	return distro
+}
+
+func testSystem(t *testing.T) string {
+	t.Helper()
+	if testDistro(t) != "" {
+		return "Linux"
+	}
+	return "Debian"
+}
+
 func guestCommand(t *testing.T, state, home string, args ...string) *exec.Cmd {
 	t.Helper()
 	if testing.Short() {
@@ -143,11 +164,12 @@ func guestCommand(t *testing.T, state, home string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, append([]string{"--home", home}, args...)...)
 	cmd.Dir = home
 	cmd.Env = append(os.Environ(), "MOLA_TEST_CLI=1", "MOLA_HOME="+state, "TERM=xterm",
-		"ROOMETTE_DISTRO=", "ROOMETTE_DIR=", "ROOMETTE_KERNEL=")
+		"MOLA_DISTRO="+testDistro(t), "ROOMETTE_DISTRO=", "ROOMETTE_DIR=", "ROOMETTE_KERNEL=")
 	return cmd
 }
 
-func TestDebianShell(t *testing.T) {
+// The guest's distro is Debian, or the image file's, as its build left it.
+func TestGuestShell(t *testing.T) {
 	base := t.TempDir()
 	home, state := filepath.Join(base, "host home"), filepath.Join(base, "state")
 	work := filepath.Join(home, "project's files")
@@ -160,14 +182,24 @@ func TestDebianShell(t *testing.T) {
 	linkAllowed := os.Symlink("shared", filepath.Join(home, "probe-link")) == nil
 	const script = `set -eu
 . /etc/os-release
-test "$ID" = debian
+[[ -z $3 || $ID == "$3" ]]
 test "$(cat /sys/block/vda/ro)" = 1
 test "$HOME" = /home/user
 test "$(id -u)" = 1000
-test -z "$(sudo -n find /var/lib/apt/lists /var/cache/apt -type f -print -quit)"
-apt-config dump | grep -Fqx 'Dir::Cache::srcpkgcache "";'
-apt-config dump | grep -Fqx 'Dir::Cache::pkgcache "";'
-dpkg-query -W bash >/dev/null
+case $ID in
+debian)
+    test -z "$(sudo -n find /var/lib/apt/lists /var/cache/apt -type f -print -quit)"
+    apt-config dump | grep -Fqx 'Dir::Cache::srcpkgcache "";'
+    apt-config dump | grep -Fqx 'Dir::Cache::pkgcache "";'
+    dpkg-query -W bash >/dev/null ;;
+rocky)
+    test -z "$(sudo -n find /var/cache/dnf -type f -print -quit)"
+    grep -Fqx install_weak_deps=False /etc/dnf/dnf.conf
+    rpm -q bash >/dev/null ;;
+*)
+    echo "no checks for $ID" >&2
+    exit 1 ;;
+esac
 test "$(cat ~/shared)" = before
 printf '%s\n' "$PWD"
 IFS= read -r data
@@ -181,7 +213,13 @@ printf persistent | sudo -n tee /var/tmp/mola-test >/dev/null
 printf diagnostic >&2
 exit 37`
 	file := "file with ' and $ and spaces"
-	cmd := guestCommand(t, state, home, "-c", script, "bash", file, fmt.Sprint(linkAllowed))
+	// The embedded image is Debian's. An image file's may be any distro
+	// that the script knows.
+	distro := "debian"
+	if testDistro(t) != "" {
+		distro = ""
+	}
+	cmd := guestCommand(t, state, home, "-c", script, "bash", file, fmt.Sprint(linkAllowed), distro)
 	cmd.Dir = work
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -354,7 +392,7 @@ func TestOtherSettings(t *testing.T) {
 	join := guestCommand(t, state, home, "--memory", "1G", "--cpus", "2", "--disk", "8G", "--", "nproc")
 	join.Stdout, join.Stderr = &stdout, &stderr
 	err = join.Run()
-	grew := stderr.String() == "mola: the disk grew to 8 GiB, which Debian sees from its next start\n"
+	grew := stderr.String() == "mola: the disk grew to 8 GiB, which "+testSystem(t)+" sees from its next start\n"
 	if err != nil || stdout.String() != "2\n" || !grew && stderr.Len() > 0 {
 		t.Errorf("session with another disk limit: %v: %q, %q", err, stdout.String(), stderr.String())
 	}
@@ -429,6 +467,8 @@ test -p pipe
 echo through-fifo > pipe &
 test "$(cat pipe)" = through-fifo
 rm pipe
+# The guest's Perl: the host's would make a socket of the host's.
+type -P perl > /dev/null
 perl -MIO::Socket::UNIX -e '
     my $s = IO::Socket::UNIX->new(Local => "sock", Listen => 1) or die "bind: $!";
     if (!fork) { my $c = IO::Socket::UNIX->new(Peer => "sock") or die "connect: $!"; print $c "over-socket\n"; exit }

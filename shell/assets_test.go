@@ -25,7 +25,7 @@ func TestBundledAssetsMatchBuild(t *testing.T) {
 		t.Fatalf("assets/debian.erofs.zst SHA-256 is %s, want %s: run assets/build.sh", got, pin[0])
 	}
 	t.Setenv("ROOMETTE_DISTRO", "")
-	disk, err := openDebianDisk("")
+	disk, err := openRoot("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestOwnDistro(t *testing.T) {
 	if err := os.WriteFile(compressed, []byte(debianImage), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	disk, err := openDebianDisk(compressed)
+	disk, err := openRoot(compressed)
 	if err != nil || disk.Image == nil || disk.File == nil {
 		t.Fatalf("compressed: %+v, %v", disk, err)
 	}
@@ -59,7 +59,7 @@ func TestOwnDistro(t *testing.T) {
 	if err := os.WriteFile(plain, make([]byte, 8192), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if disk, err = openDebianDisk(plain); err != nil || disk.File == nil || disk.Image != nil || disk.Size != 8192 || !disk.ReadOnly {
+	if disk, err = openRoot(plain); err != nil || disk.File == nil || disk.Image != nil || disk.Size != 8192 || !disk.ReadOnly {
 		t.Fatalf("plain: %+v, %v", disk, err)
 	}
 	disk.File.Close()

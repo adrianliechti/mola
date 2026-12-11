@@ -12,7 +12,7 @@ import (
 // else the default.
 func TestResources(t *testing.T) {
 	state := t.TempDir()
-	for _, name := range []string{"MOLA_CPUS", "MOLA_MEMORY", "MOLA_DISK"} {
+	for _, name := range []string{"MOLA_DISTRO", "ROOMETTE_DISTRO", "MOLA_CPUS", "MOLA_MEMORY", "MOLA_DISK"} {
 		t.Setenv(name, "")
 	}
 	r, err := resourcesFor(Config{}, state)
@@ -64,6 +64,76 @@ func TestResources(t *testing.T) {
 		if _, err := resourcesFor(Config{}, state); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("config %q: error %v, want %q", config, err, want)
 		}
+	}
+}
+
+// The image is Config's, else MOLA_DISTRO's, else ROOMETTE_DISTRO's, else
+// the config file's: relative to the state directory, or with ~ to the
+// user's home. A guest's image is a file.
+func TestDistroSetting(t *testing.T) {
+	state, home := t.TempDir(), t.TempDir()
+	for _, name := range []string{"MOLA_DISTRO", "ROOMETTE_DISTRO", "MOLA_CPUS", "MOLA_MEMORY", "MOLA_DISK"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	distro := func(cfg Config) string {
+		t.Helper()
+		r, err := resourcesFor(cfg, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Distro
+	}
+	if got := distro(Config{}); got != "" {
+		t.Errorf("default: %q, want the embedded Debian", got)
+	}
+	abs := filepath.Join(t.TempDir(), "rhel.erofs.zst")
+	for config, want := range map[string]string{
+		"distro = rhel.erofs.zst\n":          filepath.Join(state, "rhel.erofs.zst"),
+		"distro = ~/images/rhel.erofs.zst\n": filepath.Join(home, "images", "rhel.erofs.zst"),
+		"Distro = " + abs + "\n":             abs,
+		"distro = ~rhel.erofs.zst\n":         filepath.Join(state, "~rhel.erofs.zst"),
+		"# no image\ncpus = 1\ndistro = x\n": filepath.Join(state, "x"),
+	} {
+		if err := os.WriteFile(filepath.Join(state, configFile), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := distro(Config{}); got != want {
+			t.Errorf("config %q: %q, want %q", config, got, want)
+		}
+	}
+	t.Setenv("ROOMETTE_DISTRO", "roomette.erofs")
+	if got := distro(Config{}); got != "roomette.erofs" {
+		t.Errorf("ROOMETTE_DISTRO: %q", got)
+	}
+	t.Setenv("MOLA_DISTRO", "mola.erofs")
+	if got := distro(Config{}); got != "mola.erofs" {
+		t.Errorf("MOLA_DISTRO: %q", got)
+	}
+	if got := distro(Config{Distro: "config.erofs"}); got != "config.erofs" {
+		t.Errorf("Config: %q", got)
+	}
+
+	// The guest's settings have the image's absolute path, and only an image
+	// that is there.
+	if err := os.WriteFile(abs, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g, err := guestSettingsFor(Config{StateDir: state, Distro: abs})
+	if err != nil || g.Distro != abs || g.system() != "Linux" {
+		t.Errorf("an image file: %+v, %v", g, err)
+	}
+	if _, err := guestSettingsFor(Config{StateDir: state, Distro: state}); err == nil || !strings.Contains(err.Error(), "no image to boot at "+state) {
+		t.Errorf("a directory: %v", err)
+	}
+	t.Setenv("MOLA_DISTRO", "")
+	t.Setenv("ROOMETTE_DISTRO", "")
+	if err := os.Remove(filepath.Join(state, configFile)); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := guestSettingsFor(Config{StateDir: state}); err != nil || g.Distro != "" || g.system() != "Debian" {
+		t.Errorf("Debian: %+v, %v", g, err)
 	}
 }
 
@@ -133,6 +203,15 @@ func TestGuestIdentity(t *testing.T) {
 	err := base.mismatch(want)
 	if err == nil || !strings.Contains(err.Error(), "has other settings: 2 CPUs, not 4; 4 GiB of memory, not 8 GiB.") {
 		t.Errorf("mismatch: %v", err)
+	}
+	want = base
+	want.Distro = "/images/rhel.erofs.zst"
+	err = base.mismatch(want)
+	if err == nil || !strings.Contains(err.Error(), "the running Debian guest has other settings: the embedded Debian, not the image /images/rhel.erofs.zst.") {
+		t.Errorf("mismatch of the image: %v", err)
+	}
+	if err := want.mismatch(base); err == nil || !strings.HasPrefix(err.Error(), "the running Linux guest has other settings") {
+		t.Errorf("mismatch of an image file's guest: %v", err)
 	}
 	want = base
 	want.DisableHost = true

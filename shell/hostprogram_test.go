@@ -23,6 +23,10 @@ func TestMain(m *testing.M) {
 		hostProgram(os.Args[1:])
 		os.Exit(0)
 	}
+	// The tests' guests boot the image of MOLA_TEST_DISTRO, an absolute
+	// path, else the embedded Debian, whatever mola's own settings say.
+	os.Setenv("MOLA_DISTRO", os.Getenv("MOLA_TEST_DISTRO"))
+	os.Unsetenv("ROOMETTE_DISTRO")
 	os.Exit(m.Run())
 }
 

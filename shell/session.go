@@ -98,14 +98,14 @@ func runSession(parent context.Context, mode worker.Mode, settings guestSettings
 		if parent.Err() != nil {
 			return 130, context.Cause(parent)
 		}
-		return 1, fmt.Errorf("open Debian session: %w", err)
+		return 1, fmt.Errorf("open %s session: %w", settings.system(), err)
 	}
 	defer ch.Close()
 	if _, err := ch.Write(data); err != nil {
 		if parent.Err() != nil {
 			return 130, context.Cause(parent)
 		}
-		return 1, fmt.Errorf("send Debian session request: %w", err)
+		return 1, fmt.Errorf("send %s session request: %w", settings.system(), err)
 	}
 
 	var input, output sync.WaitGroup
@@ -156,7 +156,7 @@ func runSession(parent context.Context, mode worker.Mode, settings guestSettings
 		return 1, cause
 	}
 	if !reported {
-		return 1, errors.New("Debian guest disconnected before reporting an exit status")
+		return 1, fmt.Errorf("%s guest disconnected before reporting an exit status", settings.system())
 	}
 	if res.Error != "" {
 		return 1, errors.New(res.Error)

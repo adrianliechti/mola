@@ -81,7 +81,7 @@ func connectWorker(parent context.Context, mode worker.Mode, state string, setti
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("no Debian guest available in %s: %w", state, context.Cause(ctx))
+			return nil, fmt.Errorf("no %s guest available in %s: %w", settings.system(), state, context.Cause(ctx))
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
@@ -105,7 +105,7 @@ func readWorkerEndpoint(state string) (workerEndpoint, error) {
 		return workerEndpoint{}, err
 	}
 	if ep.Port <= 0 || ep.Port > 65535 || len(ep.ClientSeed) != ed25519.SeedSize {
-		return workerEndpoint{}, errors.New("invalid Debian guest endpoint")
+		return workerEndpoint{}, errors.New("invalid guest endpoint")
 	}
 	return ep, nil
 }
@@ -169,7 +169,7 @@ func launchWorker(ctx context.Context, mode worker.Mode, state string, settings 
 		defer r.Close()
 		cmd := exec.Command(exe, args...)
 		// The worker resolves its settings as this process did.
-		cmd.Env = append(os.Environ(), "MOLA_HOME="+state, "ROOMETTE_DISTRO="+settings.Distro,
+		cmd.Env = append(os.Environ(), "MOLA_HOME="+state, settingEnv(settingDistro)+"="+settings.Distro, roometteDistro+"=",
 			"ROOMETTE_KERNEL="+settings.Kernel, "ROOMETTE_DIR=",
 			fmt.Sprintf("%s=%d", settingEnv(settingCPUs), settings.CPUs),
 			fmt.Sprintf("%s=%dK", settingEnv(settingMemory), settings.Memory>>10),
@@ -188,7 +188,7 @@ func launchWorker(ctx context.Context, mode worker.Mode, state string, settings 
 			if ctx.Err() != nil {
 				return context.Cause(ctx)
 			}
-			return fmt.Errorf("start Debian guest process: %w", err)
+			return fmt.Errorf("start %s guest process: %w", settings.system(), err)
 		}
 	} else {
 		ready := make(chan workerStartup, 1)
@@ -322,7 +322,7 @@ func workerIdentity(port int) (workerEndpoint, *ssh.ServerConfig, error) {
 	config := &ssh.ServerConfig{
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if meta.User() != "mola" || !bytes.Equal(clientKey.PublicKey().Marshal(), key.Marshal()) {
-				return nil, errors.New("invalid Debian session key")
+				return nil, errors.New("invalid session key")
 			}
 			return nil, nil
 		},
@@ -378,7 +378,7 @@ func (s *workerServer) handle(conn net.Conn) {
 		return
 	}
 	if next.ChannelType() != sessionChannel {
-		_ = next.Reject(ssh.UnknownChannelType, "invalid Debian session request")
+		_ = next.Reject(ssh.UnknownChannelType, "invalid session request")
 		return
 	}
 	ch, requests, err := next.Accept()
@@ -391,7 +391,7 @@ func (s *workerServer) handle(conn net.Conn) {
 	decoder := json.NewDecoder(io.LimitReader(ch, 8<<20))
 	switch {
 	case decoder.Decode(&req) != nil:
-		err = errors.New("invalid Debian session request")
+		err = errors.New("invalid session request")
 	case req.Guest != s.settings.identity():
 		err = s.settings.mismatch(req.Settings)
 	default:
@@ -404,8 +404,8 @@ func (s *workerServer) handle(conn net.Conn) {
 				if req.Terminal {
 					eol = "\r\n"
 				}
-				_, _ = fmt.Fprintf(ch.Stderr(), "mola: the disk grew to %s, which Debian sees from its next start%s",
-					size.Format(n), eol)
+				_, _ = fmt.Fprintf(ch.Stderr(), "mola: the disk grew to %s, which %s sees from its next start%s",
+					size.Format(n), s.settings.system(), eol)
 			}
 		}
 		// The request is the first value on stdin. Preserve any input

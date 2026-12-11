@@ -41,6 +41,27 @@ func terminal(t *testing.T, f *os.File) (expect, send func(string)) {
 	return expect, send
 }
 
+// Bash at a terminal, with no ~/.bashrc, has Mola's prompt: the working
+// directory and an arrow. Rocky Linux's Bash has it from the image's
+// bashrc, which reads /etc/bashrc.
+func TestPrompt(t *testing.T) {
+	cmd := guestCommand(t, t.TempDir(), t.TempDir())
+	cmd.Env = append(cmd.Env, "LANG=C.UTF-8", "LC_ALL=C.UTF-8")
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 30, Cols: 90})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	expect, send := terminal(t, f)
+	expect("\x1b[36m~ \x1b[35m⇒\x1b[0m ")
+	send("cd /tmp\r")
+	expect("\x1b[36m/tmp \x1b[35m⇒\x1b[0m ")
+	send("exit 0\r")
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("terminal exit: %v", err)
+	}
+}
+
 func TestInteractiveBash(t *testing.T) {
 	home := t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("PS1='mola-test> '\n"), 0600); err != nil {

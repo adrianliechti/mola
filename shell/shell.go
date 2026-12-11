@@ -38,6 +38,16 @@ type Config struct {
 	// default is MOLA_HOME or, when unset, .mola under the host user's home.
 	StateDir string
 
+	// Distro is an image file that the guest boots in place of the
+	// embedded Debian, such as the rhel.erofs.zst that
+	// assets/build.sh rhel makes: compressed as build.sh leaves it, or an
+	// uncompressed erofs. Empty takes MOLA_DISTRO, else ROOMETTE_DISTRO,
+	// else the distro of the config file in the state directory, which is
+	// relative to that directory, else Debian. Distros keep their changes
+	// apart on the data disk. A running guest keeps its image, and a
+	// session that asks for another fails.
+	Distro string
+
 	// CPUs is the guest's processors, from 1 to 16. Memory is the guest's
 	// memory in bytes, from 64 MiB to 128 GiB. DiskSize is the most that
 	// the persistent disk grows to, at least 4 GiB. Zero takes the setting

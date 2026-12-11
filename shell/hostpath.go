@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -29,12 +30,13 @@ const (
 	pathToGuest = "guest" // a host path to the guest's
 )
 
-// translatePath is the other side's path of p.
+// translatePath is the other side's path of p. system names the guest's
+// system (guestSettings.system).
 //
 // A guest path is absolute, and has a host path when it is in a shared
 // directory. A relative host path is the same path for the guest, which has
 // the host's directory for its own, with the guest's separators.
-func translatePath(mounts []hostfs.Mount, mode, p string) (string, error) {
+func translatePath(mounts []hostfs.Mount, system, mode, p string) (string, error) {
 	switch mode {
 	case pathToHost, pathToMixed:
 		host, ok := hostfs.HostPath(mounts, p)
@@ -52,13 +54,13 @@ func translatePath(mounts []hostfs.Mount, mode, p string) (string, error) {
 		if !filepath.IsAbs(p) {
 			// Windows has paths that are neither: \dir and C:dir.
 			if filepath.VolumeName(p) != "" || os.IsPathSeparator(p[0]) {
-				return "", errors.New("not a path that Debian has")
+				return "", fmt.Errorf("not a path that %s has", system)
 			}
 			return filepath.ToSlash(p), nil
 		}
 		guest, ok := hostfs.GuestPath(mounts, filepath.Clean(p))
 		if !ok {
-			return "", errors.New("not in a directory shared with Debian")
+			return "", fmt.Errorf("not in a directory shared with %s", system)
 		}
 		return guest, nil
 	}
@@ -69,7 +71,7 @@ func translatePath(mounts []hostfs.Mount, mode, p string) (string, error) {
 // paths. The answer has a field for each path, which ends in a NUL byte:
 // the translated path after a plus sign, or why there is none after a
 // minus sign.
-func servePaths(ctx context.Context, ln net.Listener, mounts []hostfs.Mount) {
+func servePaths(ctx context.Context, ln net.Listener, mounts []hostfs.Mount, system string) {
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()
 	var requests sync.WaitGroup
@@ -96,7 +98,7 @@ func servePaths(ctx context.Context, ln net.Listener, mounts []hostfs.Mount) {
 			}
 			w := bufio.NewWriter(c)
 			for _, p := range paths {
-				if translated, err := translatePath(mounts, mode, p); err != nil {
+				if translated, err := translatePath(mounts, system, mode, p); err != nil {
 					w.WriteString("-" + oneLine(err))
 				} else {
 					w.WriteString("+" + translated)

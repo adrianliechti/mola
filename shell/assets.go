@@ -12,9 +12,10 @@ import (
 )
 
 // The guest's read-only root: Debian, which assets/build.sh builds with
-// Docker from the Dockerfile there and compresses. The guest gets the
-// image's bytes; what it reads is decompressed here, from the executable.
-// The kernel is the one Roomette embeds.
+// Docker from debian.Dockerfile there and compresses, unless the guest boots
+// an image file (Config.Distro). The guest gets the image's bytes; what it
+// reads is decompressed here, from the executable. The kernel is the one
+// Roomette embeds.
 //
 //go:embed assets/debian.erofs.zst
 var debianImage string
@@ -33,10 +34,10 @@ func stateDir(dir string) (string, error) {
 	return dir, os.MkdirAll(dir, 0700)
 }
 
-// openDebianDisk returns the root's disk: the bundled image, or the file at
-// path, which is an image as build.sh leaves it or an uncompressed one. The
-// caller closes the disk's file, if it has one.
-func openDebianDisk(path string) (roomette.Disk, error) {
+// openRoot returns the root's disk: the bundled Debian, or the image file
+// at path, which is compressed as build.sh leaves it or an uncompressed
+// erofs. The caller closes the disk's file, if it has one.
+func openRoot(path string) (roomette.Disk, error) {
 	if path == "" {
 		image, err := zdisk.Open(strings.NewReader(debianImage), int64(len(debianImage)))
 		if err != nil {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,8 +52,8 @@ type guestSettings struct {
 	DisableDrives bool
 	// DisableHost keeps the guest from running the host's commands.
 	DisableHost bool
-	Distro      string
 	Kernel      string
+	// The image, Distro, and the CPUs, memory and disk.
 	resources
 }
 
@@ -64,7 +63,7 @@ func guestSettingsFor(cfg Config) (guestSettings, error) {
 		return guestSettings{}, err
 	}
 	g := guestSettings{Home: cfg.HomeDir, DisableDrives: runtime.GOOS == "windows" && cfg.DisableDrives,
-		DisableHost: cfg.DisableHostCommands, Distro: os.Getenv("ROOMETTE_DISTRO"), Kernel: os.Getenv("ROOMETTE_KERNEL"), resources: res}
+		DisableHost: cfg.DisableHostCommands, Kernel: os.Getenv("ROOMETTE_KERNEL"), resources: res}
 	if dir := os.Getenv("ROOMETTE_DIR"); g.Kernel == "" && dir != "" {
 		g.Kernel = filepath.Join(dir, "bundle", "roomette.wasm")
 	}
@@ -77,7 +76,29 @@ func guestSettingsFor(cfg Config) (guestSettings, error) {
 			*p = abs
 		}
 	}
+	if g.Distro != "" {
+		if info, err := os.Stat(g.Distro); err != nil || info.IsDir() {
+			return guestSettings{}, fmt.Errorf("no image to boot at %s", g.Distro)
+		}
+	}
 	return g, nil
+}
+
+// system names the guest's system in messages: Debian, or for an image
+// file, which can hold any distro, Linux.
+func (g guestSettings) system() string {
+	if g.Distro != "" {
+		return "Linux"
+	}
+	return "Debian"
+}
+
+// image names the guest's image in messages.
+func (g guestSettings) image() string {
+	if g.Distro != "" {
+		return "the image " + g.Distro
+	}
+	return "the embedded Debian"
 }
 
 func (g guestSettings) identity() [sha256.Size]byte {
@@ -101,8 +122,11 @@ func (g guestSettings) mismatch(want guestSettings) error {
 	if g.DisableHost != want.DisableHost {
 		diff = append(diff, map[bool]string{false: "the host's commands run", true: "no host commands"}[g.DisableHost])
 	}
-	if g.Distro != want.Distro || g.Kernel != want.Kernel {
-		diff = append(diff, "another Debian image or kernel")
+	if g.Distro != want.Distro {
+		diff = append(diff, fmt.Sprintf("%s, not %s", g.image(), want.image()))
+	}
+	if g.Kernel != want.Kernel {
+		diff = append(diff, "another kernel")
 	}
 	if g.CPUs != want.CPUs {
 		diff = append(diff, fmt.Sprintf("%d CPUs, not %d", g.CPUs, want.CPUs))
@@ -115,11 +139,13 @@ func (g guestSettings) mismatch(want guestSettings) error {
 	if len(diff) > 0 {
 		what += ": " + strings.Join(diff, "; ")
 	}
-	return fmt.Errorf("the running Debian guest has %s. It keeps them until its last session exits. "+
-		"Match them, or set MOLA_HOME to another directory for a separate guest", what)
+	return fmt.Errorf("the running %s guest has %s. It keeps them until its last session exits. "+
+		"Match them, or set MOLA_HOME to another directory for a separate guest", g.system(), what)
 }
 
 type guest struct {
+	// system names the guest's system in messages (guestSettings.system).
+	system  string
 	ctx     context.Context
 	cancel  context.CancelCauseFunc
 	sockets *vsock.Device
@@ -137,18 +163,18 @@ type guest struct {
 	diskLimit int64
 }
 
-// startGuest boots Debian with the shares, which it closes when the guest
-// has stopped.
+// startGuest boots the guest's image with the shares, which it closes when
+// the guest has stopped.
 func startGuest(ctx context.Context, state string, settings guestSettings, shares []*hostfs.Share) *guest {
 	ctx, cancel := context.WithCancelCause(ctx)
-	g := &guest{ctx: ctx, cancel: cancel, sockets: vsock.New(), ready: make(chan struct{}),
+	g := &guest{system: settings.system(), ctx: ctx, cancel: cancel, sockets: vsock.New(), ready: make(chan struct{}),
 		stop: make(chan struct{}), done: make(chan struct{}),
 		disk: filepath.Join(state, "data.ext4"), diskLimit: settings.Disk}
 	go func() {
 		g.err = g.run(state, settings, shares)
 		cause := g.err
 		if cause == nil {
-			cause = errors.New("Debian stopped before the session completed")
+			cause = fmt.Errorf("%s stopped before the session completed", g.system)
 		}
 		cancel(cause)
 		close(g.done)
@@ -182,7 +208,7 @@ func (g *guest) shutdown() error {
 		return g.err
 	case <-timer.C:
 	}
-	g.cancel(errors.New("timed out shutting down Debian"))
+	g.cancel(fmt.Errorf("timed out shutting down %s", g.system))
 	<-g.done
 	return context.Cause(g.ctx)
 }
@@ -205,9 +231,9 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 			s.Close()
 		}
 	}()
-	image, err := openDebianDisk(settings.Distro)
+	image, err := openRoot(settings.Distro)
 	if err != nil {
-		return fmt.Errorf("open Debian image: %w", err)
+		return fmt.Errorf("open the %s image: %w", g.system, err)
 	}
 	if image.File != nil {
 		defer image.File.Close()
@@ -266,8 +292,8 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 		}
 	}
 	config.WriteString(" )\n")
-	// The host's certificate authorities, such as a company's, which Debian
-	// then trusts too. Without them it trusts its own.
+	// The host's certificate authorities, such as a company's, which the
+	// guest then trusts too. Without them it trusts its distro's own.
 	certs, _ := roomette.HostCertificates()
 	files := map[string][]byte{
 		"kw/layer/usr/local/bin/":         nil,
@@ -279,7 +305,7 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 		"mola-session":                    sessionScript,
 		"mola-launch":                     launchScript,
 		"etc/inittab":                     []byte("::sysinit:/bin/sh /mola-rescue\n"),
-		"mola-rescue":                     []byte("echo 'Could not mount Debian' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
+		"mola-rescue":                     []byte("echo 'Could not mount the " + g.system + " image' >&2\n/bin/busybox cat /run/kw-base >&2\nexec /bin/busybox halt -f\n"),
 	}
 	if !settings.DisableHost {
 		// With it, mola host runs the host's commands, and a session's
@@ -311,7 +337,7 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 		err = cause
 	}
 	if err == nil && !stopping.Load() {
-		err = errors.New("Debian stopped unexpectedly")
+		err = fmt.Errorf("%s stopped unexpectedly", g.system)
 	}
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, strings.TrimSpace(log.String()))
@@ -351,7 +377,7 @@ func (g *guest) serve(ctx context.Context, services *sync.WaitGroup, mounts []ho
 		return err
 	}
 	services.Go(func() { serveOpen(ctx, opener, mounts) })
-	services.Go(func() { servePaths(ctx, paths, mounts) })
+	services.Go(func() { servePaths(ctx, paths, mounts, g.system) })
 	if hostCommands {
 		commands, err := g.sockets.Listen(hostExecPort)
 		if err != nil {

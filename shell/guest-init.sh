@@ -1,8 +1,8 @@
 #!/bin/bash
-# PID 1 after the Roomette initramfs has mounted the Debian overlay.
+# PID 1 after the Roomette initramfs has mounted the distro's overlay.
 set -eu
 bb=/run/kw-lower/bin/busybox
-trap 'echo "Debian guest setup failed" >&2; exec "$bb" halt -f' EXIT
+trap 'echo "Guest setup failed" >&2; exec "$bb" halt -f' EXIT
 source /run/kw-lower/mola-config
 grep -qx upper=data /run/kw-base || { cat /run/kw-base >&2; exit 1; }
 /usr/lib/kw/rc

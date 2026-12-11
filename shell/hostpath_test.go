@@ -35,7 +35,7 @@ func TestTranslatePath(t *testing.T) {
 		{pathToGuest, "", "-not a path"},
 		{"another", "/home/user", "-invalid request"},
 	} {
-		got, err := translatePath(mounts, c.mode, c.path)
+		got, err := translatePath(mounts, "Debian", c.mode, c.path)
 		if want, failed := strings.CutPrefix(c.want, "-"); failed {
 			if err == nil || err.Error() != want {
 				t.Errorf("%s %q: %q, %v, want the error %q", c.mode, c.path, got, err, want)
@@ -61,7 +61,7 @@ func TestTranslatePath(t *testing.T) {
 		{pathToGuest, `D:\x`, ""},
 		{pathToHost, "/mnt/c/a:b", ""},
 	} {
-		if got, err := translatePath(mounts, c.mode, c.path); (err == nil) != (c.want != "") || got != c.want {
+		if got, err := translatePath(mounts, "Debian", c.mode, c.path); (err == nil) != (c.want != "") || got != c.want {
 			t.Errorf("%s %q: %q, %v, want %q", c.mode, c.path, got, err, c.want)
 		}
 	}

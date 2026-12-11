@@ -14,9 +14,12 @@ import (
 	"github.com/adrianliechti/roomette"
 )
 
-// The guest's resources: Config's, else the environment's, else those of
-// the config file in the state directory, else the defaults below.
+// The guest's image and resources: Config's, else the environment's, else
+// those of the config file in the state directory, else the defaults below.
 type resources struct {
+	// Distro is the image file that the guest boots in place of the
+	// embedded Debian, or empty for that.
+	Distro string
 	CPUs   int
 	Memory int64
 	// Disk is the most the data disk grows to.
@@ -29,16 +32,20 @@ const configFile = "config"
 // The settings: their names in the config file, and in the environment
 // with MOLA_ before them in capitals.
 const (
+	settingDistro = "distro"
 	settingCPUs   = "cpus"
 	settingMemory = "memory"
 	settingDisk   = "disk"
 )
 
+// roometteDistro is Roomette's name for MOLA_DISTRO, which comes first.
+const roometteDistro = "ROOMETTE_DISTRO"
+
 func settingEnv(setting string) string { return "MOLA_" + strings.ToUpper(setting) }
 
-// resourcesFor resolves cfg's resources for the guest of the state
-// directory. A setting of 0 is the default. The client hands what it
-// resolved to the worker, which then resolves the same.
+// resourcesFor resolves cfg's image and resources for the guest of the
+// state directory. A setting of 0, or an empty image, is the default. The
+// client hands what it resolved to the worker, which then resolves the same.
 func resourcesFor(cfg Config, state string) (resources, error) {
 	path := filepath.Join(state, configFile)
 	file, err := readConfig(path)
@@ -58,8 +65,16 @@ func resourcesFor(cfg Config, state string) (resources, error) {
 		}
 		return nil
 	}
-	r := resources{CPUs: cfg.CPUs, Memory: cfg.Memory, Disk: cfg.DiskSize}
-	if r.CPUs == 0 {
+	r := resources{Distro: cfg.Distro, CPUs: cfg.CPUs, Memory: cfg.Memory, Disk: cfg.DiskSize}
+	for _, name := range []string{settingEnv(settingDistro), roometteDistro} {
+		if r.Distro == "" {
+			r.Distro = os.Getenv(name)
+		}
+	}
+	if r.Distro == "" && file[settingDistro] != "" {
+		r.Distro, err = configPath(state, file[settingDistro])
+	}
+	if r.CPUs == 0 && err == nil {
 		err = setting(settingCPUs, func(v string) (err error) { r.CPUs, err = parseCPUs(v); return err })
 	}
 	if r.Memory == 0 && err == nil {
@@ -156,10 +171,27 @@ func readConfig(path string) (map[string]string, error) {
 		switch {
 		case !ok || value == "":
 			return nil, fmt.Errorf("%s:%d: not a setting such as \"memory = 8G\"", path, line)
-		case name != settingCPUs && name != settingMemory && name != settingDisk:
-			return nil, fmt.Errorf("%s:%d: no setting %q (cpus, memory and disk are)", path, line, name)
+		case name != settingDistro && name != settingCPUs && name != settingMemory && name != settingDisk:
+			return nil, fmt.Errorf("%s:%d: no setting %q (distro, cpus, memory and disk are)", path, line, name)
 		}
 		settings[name] = value
 	}
 	return settings, s.Err()
+}
+
+// configPath is the absolute path of a path in the config file of the state
+// directory: relative to that directory, or with ~ to the user's home.
+func configPath(state, p string) (string, error) {
+	rest, home := strings.CutPrefix(p, "~")
+	if home && (rest == "" || os.IsPathSeparator(rest[0])) {
+		dir, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, rest), nil
+	}
+	if filepath.IsAbs(p) {
+		return p, nil
+	}
+	return filepath.Join(state, p), nil
 }
