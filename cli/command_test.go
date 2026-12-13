@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/adrianliechti/mola/shell"
+	"github.com/adrianliechti/roomette"
 )
 
 func TestEmbeddedHelp(t *testing.T) {
@@ -26,7 +27,15 @@ func TestGuestArguments(t *testing.T) {
 	if err != nil || o.cpus != 4 || o.memory != 6<<30 || o.disk != 256<<30 || strings.Join(o.command, "|") != "true" {
 		t.Fatalf("parse resources: %#v %v", o, err)
 	}
-	for _, args := range [][]string{{"-c"}, {"--cd", "relative"}, {"--home"}, {"--exec"},
+	for mode, want := range map[string]roomette.NetworkPolicy{
+		"host": roomette.NetworkDefault, "public-only": roomette.NetworkPublicOnly, "isolated": roomette.NetworkIsolated,
+	} {
+		o, err := parse([]string{"--network", mode, "echo", "--network"})
+		if err != nil || o.network == nil || *o.network != want || strings.Join(o.command, " ") != "echo --network" {
+			t.Errorf("network %s: %+v, %v", mode, o, err)
+		}
+	}
+	for _, args := range [][]string{{"--network"}, {"--network", "bad"}, {"-c"}, {"--cd", "relative"}, {"--home"}, {"--exec"},
 		{"--cpus"}, {"--cpus", "0"}, {"--cpus", "many"}, {"--memory", "6"}, {"--memory", "0G"}, {"--disk"}, {"--disk", "1T2"}} {
 		if _, err := parse(args); err == nil {
 			t.Errorf("accepted %v", args)

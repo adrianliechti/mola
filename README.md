@@ -4,7 +4,7 @@ Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 proces
 
 ## Build and run
 
-Use Go 1.26 or later. The build fetches the pinned `github.com/adrianliechti/roomette` module.
+Use Go 1.27.4 or later. The build fetches the pinned `github.com/adrianliechti/roomette` module.
 
 ```sh
 go build -trimpath -ldflags=-s .
@@ -17,7 +17,7 @@ Run `sudo apt update` before looking up or installing new packages in a fresh gu
 
 Debian trusts the certificate authorities that the host trusts, such as a company's root for a proxy that inspects TLS: macOS's keychains, Windows' certificate stores, or on Linux the files that `SSL_CERT_FILE` and `SSL_CERT_DIR` name or the distribution's bundle. They are in `/usr/local/share/ca-certificates`, and `update-ca-certificates` runs at a start when they changed. Programs that bring a bundle of their own, such as Node.js and Python's `certifi`, read Debian's only when told: `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE` set to `/etc/ssl/certs/ca-certificates.crt`.
 
-Each session gets the host's `LANG`, `LANGUAGE`, and `LC_*` settings. A locale that Debian lacks, such as `de_CH.UTF-8` or macOS's `LC_CTYPE=UTF-8`, becomes `C.UTF-8`, which keeps UTF-8 text. Without a host setting, `LANG` is `C.UTF-8`. Sessions also get the host's proxy servers as `http_proxy`, `https_proxy`, `ftp_proxy`, and `all_proxy`, in lower and upper case: the host's variables, or where it sets none, the proxy servers of macOS's or Windows' network settings (an automatic configuration, PAC, is not read). A proxy on the host's loopback is reached through the host address, and `no_proxy` adds `localhost` and the guest's and the host's addresses to the host's list. `XDG_RUNTIME_DIR` is `/run/user/1000`, a directory in guest memory, so sockets that programs such as `gpg-agent` create stay out of the shared home.
+Each session gets the host's `LANG`, `LANGUAGE`, and `LC_*` settings. A locale that Debian lacks, such as `de_CH.UTF-8` or macOS's `LC_CTYPE=UTF-8`, becomes `C.UTF-8`, which keeps UTF-8 text. Without a host setting, `LANG` is `C.UTF-8`. With the default network, sessions also get the host's proxy servers as `http_proxy`, `https_proxy`, `ftp_proxy`, and `all_proxy`, in lower and upper case: the host's variables, or where it sets none, the proxy servers of macOS's or Windows' network settings (an automatic configuration, PAC, is not read). A proxy on the host's loopback is reached through the host address, and `no_proxy` adds `localhost` and the guest's and the host's addresses to the host's list. `XDG_RUNTIME_DIR` is `/run/user/1000`, a directory in guest memory, so sockets that programs such as `gpg-agent` create stay out of the shared home.
 
 If you launch from inside your host home, Bash opens in the matching directory. For example, starting in `C:\Users\Adrian\src` on Windows opens `/home/user/src`. On Windows, starting elsewhere on a local drive opens the matching drive directory, so `D:\src` opens `/mnt/d/src`. Starting anywhere else opens `/home/user`. Bash runs as Debian's `user` account with passwordless `sudo`. Type `exit` or press Ctrl-D to close the session.
 
@@ -79,7 +79,7 @@ Debian files outside the mounted home and temporary filesystems persist on a dis
 
 To start Debian over from the image, run `sudo kw-overlay discard debian` and exit every session. The next start sets the changes aside in `/data/distros/debian/discarded-TIME`, and deleting that directory gives its space back to the host. Deleting `data.ext4` while no session runs starts over with an empty disk.
 
-Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, host command setting, Debian image, CPUs, and memory. Set `MOLA_HOME` to a different directory for a separate guest.
+Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, host command setting, network mode, Debian image, CPUs, and memory. Set `MOLA_HOME` to a different directory for a separate guest.
 
 | Setting | Purpose |
 | --- | --- |
@@ -108,9 +108,26 @@ disk = 256G
 
 A guest keeps its CPUs and memory until its last session exits. A session that asks for others fails, and says how they differ. A session that lets the disk grow more joins the guest: the disk grows at once, the session says so, and Debian sees the new size from its next start. A lower limit changes nothing, as the disk does not shrink.
 
+## Network access
+
+```sh
+mola --network isolated --no-host-commands
+mola --network public-only -c 'curl https://example.com'
+```
+
+| Mode | Guest access |
+| --- | --- |
+| `host` (default) | Share the host's localhost and use its network, resolver and proxy settings. |
+| `isolated` | Keep the guest's network interface and local services. Roomette blocks outbound forwarding and skips host DNS lookups. |
+| `public-only` | Use the host's DNS resolver with filtered address answers. Roomette blocks private and special-use destinations and addresses assigned to the host when the guest starts. Public IPs routed internally over a VPN can still be reached. |
+
+Both restricted modes give Debian its own localhost, block the host loopback aliases and omit the host's proxy variables. Every session of a running guest must choose the same mode. Use another `MOLA_HOME` to run a second guest with different settings. Go callers can set `shell.Config.NetworkPolicy` to `roomette.NetworkIsolated` or `roomette.NetworkPublicOnly`.
+
+These modes control guest network traffic. Shared files, opening URLs on the host and running host commands are separate features. Host commands can still use the host's network. Add `--no-host-commands` to disable them.
+
 ## One localhost
 
-Debian and the host share `localhost`, in both directions, for TCP and UDP, over `127.0.0.1` and `::1`. A port belongs to the side that listens on it.
+In the default `host` mode, Debian and the host share `localhost`, in both directions, for TCP and UDP, over `127.0.0.1` and `::1`. A port belongs to the side that listens on it.
 
 For an HTTP server on host port 8080, run the following from your host shell.
 

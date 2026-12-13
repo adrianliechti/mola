@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/adrianliechti/roomette"
 )
 
 // A setting is Config's, else the environment's, else the config file's,
@@ -104,13 +106,15 @@ func TestGuestIdentity(t *testing.T) {
 	base := guestSettings{Home: "/home/someone", resources: resources{CPUs: 2, Memory: 4 << 30, Disk: 128 << 30}}
 	seen := map[[32]byte]string{base.identity(): "base"}
 	for name, change := range map[string]func(*guestSettings){
-		"home":   func(g *guestSettings) { g.Home = "/tmp" },
-		"drives": func(g *guestSettings) { g.DisableDrives = true },
-		"distro": func(g *guestSettings) { g.Distro = "/tmp/debian.erofs" },
-		"kernel": func(g *guestSettings) { g.Kernel = "/tmp/roomette.wasm" },
-		"host":   func(g *guestSettings) { g.DisableHost = true },
-		"cpus":   func(g *guestSettings) { g.CPUs = 4 },
-		"memory": func(g *guestSettings) { g.Memory = 8 << 30 },
+		"home":        func(g *guestSettings) { g.Home = "/tmp" },
+		"drives":      func(g *guestSettings) { g.DisableDrives = true },
+		"distro":      func(g *guestSettings) { g.Distro = "/tmp/debian.erofs" },
+		"kernel":      func(g *guestSettings) { g.Kernel = "/tmp/roomette.wasm" },
+		"host":        func(g *guestSettings) { g.DisableHost = true },
+		"isolated":    func(g *guestSettings) { g.NetworkPolicy = roomette.NetworkIsolated },
+		"public-only": func(g *guestSettings) { g.NetworkPolicy = roomette.NetworkPublicOnly },
+		"cpus":        func(g *guestSettings) { g.CPUs = 4 },
+		"memory":      func(g *guestSettings) { g.Memory = 8 << 30 },
 	} {
 		g := base
 		change(&g)

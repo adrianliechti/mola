@@ -11,6 +11,7 @@ import (
 
 	"github.com/adrianliechti/mola/internal/size"
 	"github.com/adrianliechti/mola/shell"
+	"github.com/adrianliechti/roomette"
 )
 
 const usage = `Usage: %[1]s [--home HOST_DIR] [--no-drives] [--no-host-commands] [--cd GUEST_DIR] [COMMAND [ARG...]]
@@ -24,6 +25,7 @@ A command that Debian does not have runs on the host, if the host has it.
 --home DIR          Share another directory as the guest home.
 --no-drives         Do not mount Windows drives.
 --no-host-commands  Do not run the host's commands from Debian.
+--network MODE      host (default), public-only or isolated. Only host shares localhost.
 --cd DIR            Start in an absolute Linux directory.
 --cpus N            Start the guest with N CPUs (MOLA_CPUS).
 --memory SIZE       Start the guest with SIZE of memory, such as 8G (MOLA_MEMORY).
@@ -34,6 +36,7 @@ type options struct {
 	home     string
 	noDrives bool
 	noHost   bool
+	network  *roomette.NetworkPolicy
 	dir      string
 	cpus     int
 	memory   int64
@@ -53,6 +56,23 @@ func parse(args []string) (options, error) {
 		case "--no-host-commands":
 			o.noHost = true
 			args = args[1:]
+		case "--network":
+			if len(args) < 2 {
+				return o, errors.New("--network needs host, public-only or isolated")
+			}
+			var policy roomette.NetworkPolicy
+			switch args[1] {
+			case "host":
+				policy = roomette.NetworkDefault
+			case "public-only":
+				policy = roomette.NetworkPublicOnly
+			case "isolated":
+				policy = roomette.NetworkIsolated
+			default:
+				return o, fmt.Errorf("invalid --network %q, expected host, public-only or isolated", args[1])
+			}
+			o.network = &policy
+			args = args[2:]
 		case "--home", "--cd":
 			if len(args) < 2 || args[1] == "" {
 				return o, fmt.Errorf("%s needs a directory", args[0])
@@ -159,6 +179,9 @@ func (c Command) Run(ctx context.Context, args []string) (int, error) {
 	}
 	if o.noHost {
 		c.Config.DisableHostCommands = true
+	}
+	if o.network != nil {
+		c.Config.NetworkPolicy = *o.network
 	}
 	if o.dir != "" {
 		c.Config.Dir = o.dir

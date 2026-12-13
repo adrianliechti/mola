@@ -155,7 +155,7 @@ func launchWorker(ctx context.Context, mode worker.Mode, state string, settings 
 		if err != nil {
 			return err
 		}
-		args := []string{worker.Argument, "--home", settings.Home}
+		args := []string{worker.Argument, "--home", settings.Home, "--network", settings.networkMode()}
 		if settings.DisableDrives {
 			args = append(args, "--no-drives")
 		}
@@ -250,18 +250,13 @@ func serveMountedWorker(ctx context.Context, state string, settings guestSetting
 	if err != nil {
 		return err
 	}
-	path := endpointPath(state)
-	if err := atomicFile(path, func(f *os.File) error {
-		if err := restrictWorkerEndpoint(f); err != nil {
-			return err
-		}
-		return json.NewEncoder(f).Encode(ep)
-	}); err != nil {
-		return err
+	removeEndpoint, err := publishWorkerEndpoint(endpointPath(state), ep)
+	if err != nil {
+		return fmt.Errorf("publish Debian guest endpoint: %w", err)
 	}
 	shares, err := openShares(mounts)
 	if err != nil {
-		os.Remove(path)
+		removeEndpoint()
 		return err
 	}
 	s := workerServer{
@@ -291,7 +286,7 @@ func serveMountedWorker(ctx context.Context, state string, settings guestSetting
 		s.wg.Go(func() { s.handle(conn) })
 	}
 	s.exitErr = s.guest.shutdown()
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) && s.exitErr == nil {
+	if err := removeEndpoint(); err != nil && !os.IsNotExist(err) && s.exitErr == nil {
 		s.exitErr = err
 	}
 	if err := lock.Unlock(); s.exitErr == nil {

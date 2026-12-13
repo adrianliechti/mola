@@ -10,10 +10,11 @@ import (
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// hostEnv returns the host's locale and proxy servers for a guest session.
+// hostEnv passes the host's locale to every session and proxy settings
+// only to guests that can use the host's network.
 // The proxy servers are Roomette's account of them: environ's, else the
 // system's, with one on the host's loopback reached at the host's address.
-func hostEnv(environ []string) []string {
+func hostEnv(environ []string, policy roomette.NetworkPolicy) []string {
 	var env []string
 	for _, kv := range environ {
 		name, value, _ := strings.Cut(kv, "=")
@@ -22,7 +23,10 @@ func hostEnv(environ []string) []string {
 			env = append(env, kv)
 		}
 	}
-	return append(env, roomette.Proxies(environ)...)
+	if policy == roomette.NetworkDefault {
+		env = append(env, roomette.Proxies(environ)...)
+	}
+	return env
 }
 
-func sessionEnv() []string { return hostEnv(os.Environ()) }
+func (g guestSettings) sessionEnv() []string { return hostEnv(os.Environ(), g.NetworkPolicy) }

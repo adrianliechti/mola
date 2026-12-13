@@ -147,6 +147,32 @@ func guestCommand(t *testing.T, state, home string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+func TestRestrictedNetwork(t *testing.T) {
+	if testing.Short() {
+		t.Skip("guest boot")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	const script = `set -eu
+test -d /sys/class/net/eth0
+test -z "${http_proxy-}${HTTP_PROXY-}"
+for host in 127.0.0.1 192.168.127.254; do
+    if (exec 3<>/dev/tcp/"$host"/"$1") 2>/dev/null; then exit 1; fi
+done
+echo restricted`
+	for _, mode := range []string{"isolated", "public-only"} {
+		cmd := guestCommand(t, t.TempDir(), t.TempDir(), "--network", mode, "--cpus", "1", "--memory", "1G",
+			"-c", script, "bash", strconv.Itoa(ln.Addr().(*net.TCPAddr).Port))
+		cmd.Env = append(cmd.Env, "http_proxy=http://"+ln.Addr().String())
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "restricted\n" {
+			t.Errorf("%s: %v: %q", mode, err, out)
+		}
+	}
+}
+
 func TestDebianShell(t *testing.T) {
 	base := t.TempDir()
 	home, state := filepath.Join(base, "host home"), filepath.Join(base, "state")
@@ -343,6 +369,10 @@ func TestOtherSettings(t *testing.T) {
 	other, err := guestCommand(t, state, home, "--cpus", "3", "--memory", "1G", "--", "true").CombinedOutput()
 	if want := "has other settings: 2 CPUs, not 3. It keeps them"; !bytes.Contains(other, []byte(want)) {
 		t.Errorf("session with other CPUs: %v: %q, want %q", err, other, want)
+	}
+	other, err = guestCommand(t, state, home, "--cpus", "2", "--memory", "1G", "--network", "isolated", "true").CombinedOutput()
+	if err == nil || !bytes.Contains(other, []byte("network mode host (requested isolated)")) {
+		t.Errorf("session with a different network: %v: %q", err, other)
 	}
 	same, err := guestCommand(t, state, home, "--memory", "1024M", "--cpus", "2", "--disk", "4096M", "--", "nproc").CombinedOutput()
 	if err != nil || string(same) != "2\n" {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/adrianliechti/mola/internal/hostfs"
 	"github.com/adrianliechti/mola/internal/worker"
+	"github.com/adrianliechti/roomette"
 	"golang.org/x/term"
 )
 
@@ -30,6 +31,10 @@ type Config struct {
 	// for on the host's PATH and runs there, in the host's path of the
 	// guest's directory, with the guest command's input and output.
 	DisableHostCommands bool
+	// NetworkPolicy controls outbound traffic for the guest. Only the
+	// default shares localhost and passes the host's proxy settings.
+	// Host commands and shared files are independent of this policy.
+	NetworkPolicy roomette.NetworkPolicy
 	// Dir is the absolute Linux working directory. By default Run maps the
 	// host working directory into the home or a drive, falling back to
 	// /home/user.

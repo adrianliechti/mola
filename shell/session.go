@@ -50,7 +50,7 @@ func runSession(parent context.Context, mode worker.Mode, settings guestSettings
 	}
 	request := sessionRequest{
 		Guest: settings.identity(), Settings: settings, Dir: []byte(cfg.Dir), Term: os.Getenv("TERM"), Terminal: terminal != nil,
-		Command: make([][]byte, len(command)), Env: sessionEnv(),
+		Command: make([][]byte, len(command)), Env: settings.sessionEnv(),
 	}
 	for i, arg := range command {
 		if strings.IndexByte(arg, 0) >= 0 {

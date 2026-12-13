@@ -52,9 +52,10 @@ type guestSettings struct {
 	Home          string
 	DisableDrives bool
 	// DisableHost keeps the guest from running the host's commands.
-	DisableHost bool
-	Distro      string
-	Kernel      string
+	DisableHost   bool
+	NetworkPolicy roomette.NetworkPolicy
+	Distro        string
+	Kernel        string
 	resources
 }
 
@@ -64,7 +65,11 @@ func guestSettingsFor(cfg Config) (guestSettings, error) {
 		return guestSettings{}, err
 	}
 	g := guestSettings{Home: cfg.HomeDir, DisableDrives: runtime.GOOS == "windows" && cfg.DisableDrives,
-		DisableHost: cfg.DisableHostCommands, Distro: os.Getenv("ROOMETTE_DISTRO"), Kernel: os.Getenv("ROOMETTE_KERNEL"), resources: res}
+		DisableHost: cfg.DisableHostCommands, NetworkPolicy: cfg.NetworkPolicy,
+		Distro: os.Getenv("ROOMETTE_DISTRO"), Kernel: os.Getenv("ROOMETTE_KERNEL"), resources: res}
+	if g.networkMode() == "" {
+		return guestSettings{}, fmt.Errorf("unknown network policy %d", g.NetworkPolicy)
+	}
 	if dir := os.Getenv("ROOMETTE_DIR"); g.Kernel == "" && dir != "" {
 		g.Kernel = filepath.Join(dir, "bundle", "roomette.wasm")
 	}
@@ -80,11 +85,29 @@ func guestSettingsFor(cfg Config) (guestSettings, error) {
 	return g, nil
 }
 
+// networkMode names the policy for the worker's command line and for
+// sessions that cannot share the same guest.
+func (g guestSettings) networkMode() string {
+	switch g.NetworkPolicy {
+	case roomette.NetworkDefault:
+		return "host"
+	case roomette.NetworkPublicOnly:
+		return "public-only"
+	case roomette.NetworkIsolated:
+		return "isolated"
+	}
+	return ""
+}
+
 func (g guestSettings) identity() [sha256.Size]byte {
 	// Not the disk's limit, which a session may change for the next start
 	// (guest.growDisk).
 	settings := fmt.Sprintf("%s\x00%t\x00%t\x00%s\x00%s\x00%d\x00%d", g.Home, g.DisableDrives, g.DisableHost, g.Distro, g.Kernel,
 		g.CPUs, g.Memory)
+	// Preserve the identity of a default guest started by an older worker.
+	if g.NetworkPolicy != roomette.NetworkDefault {
+		settings += "\x00" + g.networkMode()
+	}
 	return sha256.Sum256([]byte(settings))
 }
 
@@ -100,6 +123,9 @@ func (g guestSettings) mismatch(want guestSettings) error {
 	}
 	if g.DisableHost != want.DisableHost {
 		diff = append(diff, map[bool]string{false: "the host's commands run", true: "no host commands"}[g.DisableHost])
+	}
+	if g.NetworkPolicy != want.NetworkPolicy {
+		diff = append(diff, fmt.Sprintf("network mode %s (requested %s)", g.networkMode(), want.networkMode()))
 	}
 	if g.Distro != want.Distro || g.Kernel != want.Kernel {
 		diff = append(diff, "another Debian image or kernel")
@@ -232,10 +258,8 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 		return err
 	}
 	ctx, cancel := context.WithCancelCause(g.ctx)
-	// The network is the guest's way out, and its localhost is the host's
-	// (Loopback below): a port that a program listens on, on either side,
-	// is on the other side's localhost too.
-	network, err := roomette.NewNetwork(ctx)
+	// Shell sessions use vsock, including when the guest is isolated.
+	network, err := roomette.NewNetworkWithPolicy(ctx, settings.NetworkPolicy)
 	if err != nil {
 		cancel(nil)
 		return err
@@ -294,7 +318,7 @@ func (g *guest) run(state string, settings guestSettings, shares []*hostfs.Share
 		CPUs:         settings.CPUs,
 		Memory:       settings.Memory,
 		Network:      network,
-		Loopback:     true,
+		Loopback:     settings.NetworkPolicy == roomette.NetworkDefault,
 		Certificates: certs,
 		Sockets:      g.sockets,
 		Shares:       guestShares,
