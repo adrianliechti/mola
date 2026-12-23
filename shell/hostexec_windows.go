@@ -23,7 +23,11 @@ func prepareHostCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }
 
-var createPseudoConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreatePseudoConsole")
+var (
+	kernel32              = windows.NewLazySystemDLL("kernel32.dll")
+	createPseudoConsole   = kernel32.NewProc("CreatePseudoConsole")
+	setConsoleCtrlHandler = kernel32.NewProc("SetConsoleCtrlHandler")
+)
 
 type pseudoConsole struct {
 	input, output *os.File
@@ -107,6 +111,13 @@ func (t *pseudoConsole) start(cmd *exec.Cmd) error {
 		}
 	}
 	env := consoleEnvironment(cmd.Environ())
+	// Windows has the worker ignore Ctrl-C, as the first process of a group
+	// of its own (detachWorker), and a program inherits that from the process
+	// that starts it. On its terminal, Ctrl-C is to end it. The worker has no
+	// console, and gets no Ctrl-C itself.
+	if ok, _, err := setConsoleCtrlHandler.Call(0, 0); ok == 0 {
+		return fmt.Errorf("enable Ctrl-C: %w", err)
+	}
 	var pi windows.ProcessInformation
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT)
 	if err := windows.CreateProcess(path, line, nil, nil, false, flags, &env[0], dir, &si.StartupInfo, &pi); err != nil {
