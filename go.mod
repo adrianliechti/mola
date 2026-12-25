@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/adrianliechti/go-cli v0.1.1
-	github.com/adrianliechti/roomette v0.2.7-0.20261223083418-ce092d007a41
+	github.com/adrianliechti/roomette v0.2.8
 	github.com/creack/pty v1.1.24
 	github.com/gofrs/flock v0.13.1
 	golang.org/x/crypto v0.59.0

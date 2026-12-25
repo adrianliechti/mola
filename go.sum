@@ -1,7 +1,7 @@
 github.com/adrianliechti/go-cli v0.1.1 h1:atUhSy+oKAT/IVWXlTf5NLws9Vx/3m35upX3lW/uhgg=
 github.com/adrianliechti/go-cli v0.1.1/go.mod h1:yUc+Nguq7Wsn+DbY+b2pxF9NbW95o7fvcsGHDxahECQ=
-github.com/adrianliechti/roomette v0.2.7-0.20261223083418-ce092d007a41 h1:YhOne0bl7rcWl6qlI+n982+SJtWNs+tJHZO6kukAlwo=
-github.com/adrianliechti/roomette v0.2.7-0.20261223083418-ce092d007a41/go.mod h1:TulDyhIFIPT1ce+3IElUUVf3xy6l5M3TGD3tztxTleQ=
+github.com/adrianliechti/roomette v0.2.8 h1:v2UjH/QeX89itGH+QEMdrxeW7kFoHhOAXMwiUxEUTFY=
+github.com/adrianliechti/roomette v0.2.8/go.mod h1:TulDyhIFIPT1ce+3IElUUVf3xy6l5M3TGD3tztxTleQ=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
 github.com/gofrs/flock v0.13.1 h1:jjREztyBeSKBZYAC+mgc1laB+xsgy4kYMf3FbKF2UBo=
