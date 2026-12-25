@@ -20,7 +20,9 @@ func main() {
 	}
 	code, err := (cli.Command{}).Run(worker.WithMode(ctx, mode), args)
 	stop()
-	if err != nil {
+	if err != nil && code == 2 {
+		fmt.Fprintln(os.Stderr, err) // argument errors include the command name
+	} else if err != nil {
 		fmt.Fprintln(os.Stderr, "mola:", err)
 	}
 	os.Exit(code)

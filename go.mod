@@ -3,6 +3,7 @@ module github.com/adrianliechti/mola
 go 1.27.4
 
 require (
+	github.com/adrianliechti/go-cli v0.1.1
 	github.com/adrianliechti/roomette v0.2.7-0.20261223083418-ce092d007a41
 	github.com/creack/pty v1.1.24
 	github.com/gofrs/flock v0.13.1
@@ -17,6 +18,7 @@ require (
 	golang.org/x/arch v0.33.0 // indirect
 	golang.org/x/exp v0.0.0-20250711185948-6ae5c78190dc // indirect
 	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	gvisor.dev/gvisor v0.0.0-20261207090709-77c7b31d855a // indirect
 )
