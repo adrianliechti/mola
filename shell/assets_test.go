@@ -2,27 +2,38 @@ package shell
 
 import (
 	"crypto/sha256"
-	_ "embed"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-// The SHA-256 of assets/debian.erofs.zst as build.sh last made it.
-//
-//go:embed assets/debian.erofs.zst.sha256
-var bundledImageSum string
-
+// The images of both processors are as build.sh last made them, and this
+// executable has the one of its own.
 func TestBundledAssetsMatchBuild(t *testing.T) {
-	pin := strings.Fields(bundledImageSum)
-	if len(pin) != 2 || pin[1] != "debian.erofs.zst" {
-		t.Fatalf("assets/debian.erofs.zst.sha256 is %q, want SHA256 debian.erofs.zst", bundledImageSum)
-	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(debianImage))); got != pin[0] {
-		t.Fatalf("assets/debian.erofs.zst SHA-256 is %s, want %s: run assets/build.sh", got, pin[0])
+	for _, arch := range []string{"arm64", "amd64"} {
+		name := "debian-" + arch + ".erofs.zst"
+		sum, err := os.ReadFile(filepath.Join("assets", name+".sha256"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin := strings.Fields(string(sum))
+		if len(pin) != 2 || pin[1] != name {
+			t.Fatalf("assets/%s.sha256 is %q, want SHA256 %s", name, sum, name)
+		}
+		image, err := os.ReadFile(filepath.Join("assets", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256(image)); got != pin[0] {
+			t.Fatalf("assets/%s SHA-256 is %s, want %s: run assets/build.sh", name, got, pin[0])
+		}
+		if (string(image) == debianImage) != (arch == runtime.GOARCH) {
+			t.Fatalf("the executable for %s has the wrong image", runtime.GOARCH)
+		}
 	}
 	t.Setenv("ROOMETTE_DISTRO", "")
 	disk, err := openDebianDisk("")
