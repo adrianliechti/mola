@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
-# check=skip=FromPlatformFlagConstDisallowed
 # Mola's Debian image: debian.erofs, the read-only root that Roomette mounts
 # under the guest's overlay. build.sh runs this build, compresses the image
 # and writes it beside this file.
 #
-# The root is the official debian:trixie-slim for arm64, which leaves out
+# The root is the official debian:trixie-slim for the processor that the
+# build's platform names, arm64 or amd64, which leaves out
 # documentation, man pages and translations, with the packages below added
 # from snapshot.debian.org at DEBIAN_SNAPSHOT. Both are pinned, and no file
 # is newer than the snapshot, so a rebuild makes the same image.
@@ -16,13 +16,15 @@ ARG DEBIAN_SNAPSHOT=20261130T000000Z
 # libatomic1 lets the official Node.js builds run.
 ARG PACKAGES="ca-certificates curl wget sudo less procps iproute2 htop tmux vim-tiny unzip xz-utils zstd libatomic1"
 
-FROM --platform=linux/arm64 ${DEBIAN_IMAGE} AS rootfs
-ARG DEBIAN_SNAPSHOT PACKAGES SOURCE_DATE_EPOCH
+FROM ${DEBIAN_IMAGE} AS rootfs
+ARG TARGETARCH DEBIAN_SNAPSHOT PACKAGES SOURCE_DATE_EPOCH
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 # Roomette names the distro's state on the data disk after kw-distro. Mola
 # keeps "debian", so existing data disks keep their changes. kw-image
-# identifies this build, and a new one is noted as an image update.
+# identifies this build, and a new one is noted as an image update. Both
+# processors' images have the same name, so a data disk that moves from one to
+# the other keeps its changes, with their programs for the first.
 COPY <<EOF /usr/lib/kw-distro
 debian
 EOF
@@ -88,7 +90,7 @@ PROMPT
 useradd --uid 1000 --user-group --groups sudo,users --shell /bin/bash --home-dir /home/user --no-create-home user
 install -d -o user -g user -m 755 /home/user
 
-echo "debian-$(cat /etc/debian_version)-${DEBIAN_SNAPSHOT%%T*}" > /usr/lib/kw-image
+echo "debian-$(cat /etc/debian_version)-${DEBIAN_SNAPSHOT%%T*}$([ "$TARGETARCH" = arm64 ] || echo "-$TARGETARCH")" > /usr/lib/kw-image
 
 # Nothing that differs between builds or that apt fetches again: the
 # package lists, apt's caches, logs and backups. Directories stay.
@@ -100,7 +102,7 @@ EOF
 # owners and modes, and no file is newer than the snapshot. Roomette finds
 # the image by its kwroot label. The image is not compressed: the guest's
 # kernel reads it as it is, and Mola keeps it compressed on the host.
-FROM ${DEBIAN_IMAGE} AS erofs
+FROM --platform=$BUILDPLATFORM ${DEBIAN_IMAGE} AS erofs
 ARG DEBIAN_SNAPSHOT SOURCE_DATE_EPOCH
 RUN sed -i -e "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/$DEBIAN_SNAPSHOT|" \
         -e "s|http://deb.debian.org/debian|http://snapshot.debian.org/archive/debian/$DEBIAN_SNAPSHOT|" /etc/apt/sources.list.d/debian.sources && \

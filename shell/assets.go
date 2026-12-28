@@ -1,7 +1,6 @@
 package shell
 
 import (
-	_ "embed"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,14 +9,6 @@ import (
 	"github.com/adrianliechti/roomette"
 	"github.com/adrianliechti/roomette/zdisk"
 )
-
-// The guest's read-only root: Debian, which assets/build.sh builds with
-// Docker from the Dockerfile there and compresses. The guest gets the
-// image's bytes; what it reads is decompressed here, from the executable.
-// The kernel is the one Roomette embeds.
-//
-//go:embed assets/debian.erofs.zst
-var debianImage string
 
 func stateDir(dir string) (string, error) {
 	if dir == "" {

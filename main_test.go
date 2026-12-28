@@ -173,6 +173,14 @@ echo restricted`
 	}
 }
 
+// Debian is the one for the host's processor.
+func TestDebianArchitecture(t *testing.T) {
+	cmd := guestCommand(t, t.TempDir(), t.TempDir(), "--cpus", "1", "--memory", "1G", "-c", "dpkg --print-architecture")
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != runtime.GOARCH+"\n" {
+		t.Fatalf("%v: %q, want %s", err, out, runtime.GOARCH)
+	}
+}
+
 func TestDebianShell(t *testing.T) {
 	base := t.TempDir()
 	home, state := filepath.Join(base, "host home"), filepath.Join(base, "state")

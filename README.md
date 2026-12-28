@@ -1,6 +1,6 @@
 # mola
 
-Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots an ARM64 Debian guest using the Roomette runtime. Your host home is mounted read-write at `/home/user`. On Windows, local drives are also mounted read-write at `/mnt/c`, `/mnt/d`, and so on. Files you create, edit, rename, or delete there change immediately on the host.
+Mola runs Debian Bash on macOS, Linux, or Windows with an ARM64 or x86-64 processor. The Go executable boots a Debian guest for the host’s processor, ARM64 or x86-64, using the Roomette runtime. Your host home is mounted read-write at `/home/user`. On Windows, local drives are also mounted read-write at `/mnt/c`, `/mnt/d`, and so on. Files you create, edit, rename, or delete there change immediately on the host.
 
 ## Build and run
 
@@ -77,7 +77,7 @@ The home and drive mounts are virtio-fs shares that access files with the host a
 
 Debian files outside the mounted home and temporary filesystems persist on a disk at `~/.mola/data.ext4` (`%USERPROFILE%\.mola\data.ext4` on Windows). It is a sparse file, which takes the host's space for what Debian keeps there, and a file deleted in Debian gives its space back at once. At each start the disk grows, in steps of 4 GiB, to what it holds and what the host's drive has free, up to 128 GiB (`--disk`, below), so that Debian finds its disk full before the host's drive is. It never shrinks. Growing a disk takes a fraction of a second at that start, for Debian to grow its file system, and a few MiB on the host. A disk of an earlier version, 4 GiB, grows too. On a drive without sparse files, such as exFAT or HFS+, the disk stays at 4 GiB.
 
-To start Debian over from the image, run `sudo kw-overlay discard debian` and exit every session. The next start sets the changes aside in `/data/distros/debian/discarded-TIME`, and deleting that directory gives its space back to the host. Deleting `data.ext4` while no session runs starts over with an empty disk.
+To start Debian over from the image, run `sudo kw-overlay discard debian` and exit every session. The next start sets the changes aside in `/data/distros/debian/discarded-TIME`, and deleting that directory gives its space back to the host. Do this once on an x86-64 host whose disk comes from a version of Mola with an ARM64 Debian only: the packages installed there are for ARM64, and do not fit the x86-64 Debian under them. Deleting `data.ext4` while no session runs starts over with an empty disk.
 
 Run `mola` in two terminals to open two shells in the same Debian guest. They see each other's filesystem changes immediately, including installed packages. Closing either terminal leaves the other shell running. The guest shuts down after the last session exits and reuses the same disk on the next launch. Sessions that share a state directory use the same home mount, drive settings, host command setting, network mode, Debian image, CPUs, and memory. Set `MOLA_HOME` to a different directory for a separate guest.
 
@@ -87,7 +87,7 @@ Run `mola` in two terminals to open two shells in the same Debian guest. They se
 | `MOLA_CPUS` | The guest's CPUs, from 1 to 16. |
 | `MOLA_MEMORY` | The guest's memory, such as `8G`, from 64 MiB to 128 GiB. |
 | `MOLA_DISK` | The most that the disk grows to, such as `256G`, at least 4 GiB. |
-| `ROOMETTE_DISTRO` | Use an existing compatible image: a `debian.erofs.zst` as `build.sh` makes it, or an uncompressed `debian.erofs`. |
+| `ROOMETTE_DISTRO` | Use an existing compatible image: a `debian-arm64.erofs.zst` or `debian-amd64.erofs.zst` as `build.sh` makes it, whatever the host’s processor,, or an uncompressed `debian.erofs`. |
 | `ROOMETTE_KERNEL` | Override the embedded kernel bundle. |
 | `ROOMETTE_DIR` | Load the kernel from a Roomette checkout's `bundle/roomette.wasm`. |
 
@@ -236,19 +236,19 @@ On a 4-core x86-64 host, with 2 CPUs and 4 GiB, the first `up` in a new guest to
 
 ## Tests
 
-`go test ./...` checks that the Debian image matches the checksum in `shell/assets/debian.erofs.zst.sha256`. It boots the image to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other CPUs, one that joins with a higher disk limit, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, `xdg-open`, and the host's commands. On macOS and Linux this also tests interactive Bash and a host command in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
+`go test ./...` checks that the Debian images for ARM64 and x86-64 match their checksums in `shell/assets`. It boots the host’s to test the live home mount, streamed commands, concurrent shells, persistence across two boots, the CPUs and memory of the settings, a 4 GiB disk that grows at the next start, a session refused for other CPUs, one that joins with a higher disk limit, and the host integration: locks, FIFOs, and sockets in the home, the forwarded environment, the shared `localhost` in both directions, `xdg-open`, and the host's commands. On macOS and Linux this also tests interactive Bash and a host command in a real pseudoterminal. Use `go test -short ./...` to skip the guest boots.
 
 ### Continuous integration
 
-[CI](.github/workflows/ci.yml) runs for pull requests, for pushes to main and by hand, but not for a change of Markdown or the license alone. It checks the formatting and the syntax of the shell scripts, and vets and builds for Linux, macOS and Windows on x86-64 and ARM64. Then it runs `go test -short ./...` and `go test ./...` on five of GitHub's hosted runners: Linux on x86-64 (`ubuntu-24.04`) and ARM64 (`ubuntu-24.04-arm`), Windows on x86-64 (`windows-2025`), and macOS on ARM64 (`macos-15`) and x86-64 (`macos-15-intel`). Roomette needs no hypervisor, so each of them boots the guest.
+[CI](.github/workflows/ci.yml) runs for pull requests, for pushes to main and by hand, but not for a change of Markdown or the license alone. It checks the formatting and the syntax of the shell scripts, and vets and builds for Linux, macOS and Windows on x86-64 and ARM64. Then it runs `go test -short ./...` and `go test ./...` on five of GitHub's hosted runners: Linux on x86-64 (`ubuntu-24.04`) and ARM64 (`ubuntu-24.04-arm`), Windows on x86-64 (`windows-2025`), and macOS on ARM64 (`macos-15`) and x86-64 (`macos-15-intel`). Roomette needs no hypervisor, so each of them boots the guest, with the image for its processor. On Linux the tests use KVM if the runner has it.
 
 The host's side of each system is also tested without a guest: the host's commands are served as the guest asks for them, and the test binary stands in for the host's program, to check the arguments, the exit codes, the directory, the environment, the end of a command whose guest is gone, and the pseudoterminal and its size. Other tests cover the drives of Windows, links from one mount to another, the endpoint's private permissions, `xdg-open` and `open`, input that a command's end cancels, and sparse disks. The Compatibility job puts the hosts' results side by side with Roomette's [tools/ci](https://github.com/adrianliechti/roomette/tree/main/tools/ci) and compares them with the last run on main: a test that fails where it passed before is annotated on the run.
 
 ## Rebuild the bundled assets
 
-`shell/assets/Dockerfile` builds the Debian image from the official `debian:trixie-slim` image for ARM64 and Debian packages from snapshot.debian.org. Both are pinned, so a rebuild produces the same file. The slim image leaves out documentation, man pages, and translations. On top of it the build adds the command-line tools, the `user` account with passwordless `sudo`, and the APT settings described above. To add a package, put its name in `PACKAGES`. To pick up newer packages, move `DEBIAN_SNAPSHOT` to a later date.
+`shell/assets/Dockerfile` builds the Debian image from the official `debian:trixie-slim` image and Debian packages from snapshot.debian.org, once for ARM64 and once for x86-64. Both are pinned, so a rebuild produces the same files. An executable contains the image for its own processor. The slim image leaves out documentation, man pages, and translations. On top of it the build adds the command-line tools, the `user` account with passwordless `sudo`, and the APT settings described above. To add a package, put its name in `PACKAGES`. To pick up newer packages, move `DEBIAN_SNAPSHOT` to a later date.
 
-`build.sh` runs the build with Docker, compresses the image with Roomette's `zdisk`, and writes `debian.erofs.zst` and its checksum. The image itself is an erofs without compression: Mola decompresses what the guest reads, and `zstd -d` gives the image back. The kernel is the one embedded in the pinned Roomette module, so updating Roomette with `go get` updates it too. Docker must be able to run ARM64 Linux programs, which it does natively on Apple silicon and ARM64 Linux and through emulation elsewhere.
+`build.sh` runs the build with Docker, compresses the image with Roomette's `zdisk`, and writes `debian-arm64.erofs.zst`, `debian-amd64.erofs.zst` and their checksums. `ARCHS=amd64` builds one alone. An image itself is an erofs without compression: Mola decompresses what the guest reads, and `zstd -d` gives the image back. The kernel is the one embedded in the pinned Roomette module, so updating Roomette with `go get` updates it too. Docker must be able to run Linux programs for both processors, one of them through emulation.
 
 ```sh
 shell/assets/build.sh
